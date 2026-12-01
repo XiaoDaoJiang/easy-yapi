@@ -169,21 +169,31 @@ class OpenApiChannel : Channel, IdeaLog {
     // ─── ALWAYS_ASK prompt ────────────────────────────────────────────
 
     /**
-     * Shows a `Messages.showChooseDialog` on EDT prompting the user to pick
-     * JSON / YAML. Throws [CancellationException] on cancel.
+     * Shows a choose dialog on EDT prompting the user to pick JSON / YAML.
+     * Throws [CancellationException] on cancel.
      * Mirrors `CurlExportResolver.resolveRenderMode` `ALWAYS_ASK` pattern.
+     *
+     * Uses [Messages.showDialog]: it returns the pressed button index
+     * (`0..options.size - 1`) or `-1` on cancel — the same contract the
+     * deprecated `Messages.showChooseDialog` had.
+     *
+     * Do not route this through `MessagesService.getInstance()` even though it
+     * is the documented replacement for `showChooseDialog`: the whole service is
+     * annotated `@ApiStatus.Internal`. Using it trades one deprecated-API
+     * warning for five internal-API ones, and the Plugin Verifier fails the
+     * build on internal API usages by default.
      *
      * @requires EDT (called via [swing]); the caller is responsible for
      *  wrapping with `swing { ... }`.
      */
     private suspend fun promptFormat(project: Project): OpenApiOutputFormat = swing {
-        val choice = Messages.showChooseDialog(
+        val choice = Messages.showDialog(
             project,
             "Select output format for OpenAPI export:",
             "OpenAPI Export - Format",
-            Messages.getQuestionIcon(),
             arrayOf("JSON", "YAML"),
-            "JSON",
+            0,
+            Messages.getQuestionIcon(),
         )
         when (choice) {
             -1 -> throw CancellationException("User cancelled format selection")

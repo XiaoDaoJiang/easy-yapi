@@ -9,7 +9,12 @@ import com.itangcent.easyapi.core.internal.threading.read
 import com.itangcent.easyapi.core.export.ClassExporter
 import com.itangcent.easyapi.core.export.EndpointBuilder
 import com.itangcent.easyapi.core.export.*
+import com.itangcent.easyapi.core.export.aspect.ApiParseAspects
+import com.itangcent.easyapi.core.export.aspect.EndpointParseContext
+import com.itangcent.easyapi.core.export.aspect.MethodParseContext
 import com.itangcent.easyapi.framework.springmvc.RequestMappingResolver
+import com.itangcent.easyapi.framework.springmvc.SpringParamName
+import com.itangcent.easyapi.framework.springmvc.SpringParamRequired
 import com.itangcent.easyapi.framework.springmvc.SpringParameterBindingResolver
 import com.itangcent.easyapi.core.logging.IdeaLog
 import com.itangcent.easyapi.core.psi.helper.DocMetadataResolver
@@ -60,13 +65,14 @@ class FeignClassExporter(
 
     private val annotationHelper = UnifiedAnnotationHelper()
     private val engine = RuleEngine.getInstance(project)
+    private val metadataResolver = DocMetadataResolver.getInstance(project)
     private val recognizer = FeignClientRecognizer(engine)
     private val pathResolver = FeignPathResolver(annotationHelper)
-    private val nativeParser = NativeFeignAnnotationParser(annotationHelper)
+    private val nativeParser = NativeFeignAnnotationParser(annotationHelper, metadataResolver)
     private val springMappingResolver = RequestMappingResolver(annotationHelper, engine)
     private val springParamResolver = SpringParameterBindingResolver(annotationHelper, engine)
-    private val metadataResolver = DocMetadataResolver.getInstance(project)
     private val endpointBuilder = EndpointBuilder.getInstance(project)
+    private val parseAspects get() = ApiParseAspects.getInstance(project)
 
     override suspend fun export(psiClass: PsiClass): List<ApiEndpoint> {
         if (!recognizer.isFeignClient(psiClass)) return emptyList()
@@ -76,26 +82,20 @@ class FeignClassExporter(
         }
         LOG.info("before parse class:$className")
 
-        withContext(IdeDispatchers.Background) {
-            engine.evaluate(RuleKeys.API_CLASS_PARSE_BEFORE, psiClass)
-        }
+        return parseAspects.aroundClass(frameworkName, psiClass) {
+            val info = pathResolver.resolve(psiClass)
+            val basePath = normalizePath(info.path ?: "")
 
-        val info = pathResolver.resolve(psiClass)
-        val basePath = normalizePath(info.path ?: "")
-
-        val classType = ResolvedType.ClassType(psiClass, emptyList())
-        val resolvedMethods = read { classType.suitableMethods() }
-        val endpoints = ArrayList<ApiEndpoint>()
-        try {
+            val classType = ResolvedType.ClassType(psiClass, emptyList())
+            val resolvedMethods = read { classType.suitableMethods() }
+            val endpoints = ArrayList<ApiEndpoint>()
             for (resolvedMethod in resolvedMethods) {
                 if (resolvedMethod.psiMethod.isConstructor) continue
                 endpoints.addAll(exportMethod(basePath, psiClass, resolvedMethod))
             }
-        } finally {
-            engine.evaluate(RuleKeys.API_CLASS_PARSE_AFTER, psiClass)
+            LOG.info("after parse class:$className")
+            endpoints
         }
-        LOG.info("after parse class:$className")
-        return endpoints
     }
 
     private suspend fun exportMethod(
@@ -109,24 +109,19 @@ class FeignClassExporter(
         }
         LOG.info("before parse method:$methodKey")
 
-        engine.evaluate(RuleKeys.API_METHOD_PARSE_BEFORE, method)
-
-        try {
+        return parseAspects.aroundMethod(MethodParseContext(resolvedMethod, frameworkName)) {
             val requestLine = nativeParser.parseRequestLine(method)
             if (requestLine != null) {
                 val endpoint = buildFromNativeFeign(basePath, psiClass, resolvedMethod, requestLine)
                 LOG.info("after parse method:$methodKey")
-                return listOf(endpoint).also {
-                    engine.evaluate(RuleKeys.EXPORT_AFTER, method) { ctx ->
-                        ctx.setExt("api", endpoint)
-                    }
-                }
+                parseAspects.afterEndpoint(EndpointParseContext(endpoint, frameworkName, resolvedMethod))
+                return@aroundMethod listOf(endpoint)
             }
 
             val mappings = springMappingResolver.resolve(resolvedMethod)
             if (mappings.isEmpty()) {
                 LOG.info("after parse method:$methodKey")
-                return emptyList()
+                return@aroundMethod emptyList()
             }
 
             val endpoints: List<ApiEndpoint>
@@ -204,19 +199,11 @@ class FeignClassExporter(
                 }
             }
 
-            withContext(IdeDispatchers.Background) {
-                for (endpoint in endpoints) {
-                    engine.evaluate(RuleKeys.EXPORT_AFTER, method) { ctx ->
-                        ctx.setExt("api", endpoint)
-                    }
-                }
+            for (endpoint in endpoints) {
+                parseAspects.afterEndpoint(EndpointParseContext(endpoint, frameworkName, resolvedMethod))
             }
 
-            return endpoints
-        } finally {
-            withContext(IdeDispatchers.Background) {
-                engine.evaluate(RuleKeys.API_METHOD_PARSE_AFTER, method)
-            }
+            endpoints
         }
     }
 
@@ -321,8 +308,13 @@ class FeignClassExporter(
             val paramName = p.name ?: "param"
             LOG.info("before parse param:$paramName")
 
-            val name = metadataResolver.resolveParamName(p, paramName)
-            val required = metadataResolver.isParamRequired(p)
+            // `param.name` wins when configured; otherwise the name declared on the
+            // Spring annotation, then the parameter name.
+            val name = metadataResolver.resolveParamName(p, SpringParamName.resolve(p, binding) ?: paramName)
+            // `param.required` wins when configured; otherwise fall back to the Spring
+            // annotation value, then to the Spring default.
+            val required = metadataResolver.resolveParamRequired(p)
+                ?: SpringParamRequired.resolve(p, binding)
             val rawType = metadataResolver.resolveParamType(p, p.type.canonicalText)
             val type = ParameterType.fromTypeName(rawType)
             val doc = metadataResolver.resolveParamDoc(p)

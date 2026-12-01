@@ -46,7 +46,7 @@ class EndpointBuilder(private val project: Project) {
      * Strategy interface for building an [ObjectModel] from a [PsiClass].
      *
      * Allows framework-specific model construction (e.g., gRPC uses protobuf parsing,
-     * Actuator uses [JsonType], while standard SpringMVC/JAX-RS/Feign use [PsiClassHelper]).
+     * Actuator uses [IrType], while standard SpringMVC/JAX-RS/Feign use [PsiClassHelper]).
      */
     fun interface ResponseModelBuilder {
         suspend fun buildModel(psiClass: PsiClass): ObjectModel?
@@ -244,6 +244,11 @@ class EndpointBuilder(private val project: Project) {
      *    - `defaultValue` from method param takes priority; path param used as fallback if blank
      *    - `description` from method param takes priority; path param used as fallback if blank
      * 2. Appends any path params not already present in the method params list
+     *
+     * `required` is deliberately **not** merged: the path params derived from the URL
+     * pattern carry the framework default (`true`), while a method parameter already
+     * carries the resolved `rule > annotation > default` chain. Merging the two would
+     * let the framework default silently win over an explicit `param.required` rule.
      *
      * @param methodParams Parameters resolved from the method signature
      * @param pathParams Parameters extracted from the URL path pattern

@@ -4,7 +4,6 @@
 [![codecov](https://codecov.io/gh/tangcent/easy-yapi/branch/master/graph/badge.svg?token=J6RUGI54XV)](https://codecov.io/gh/tangcent/easy-yapi)
 [![](https://img.shields.io/jetbrains/plugin/v/12458?color=blue&label=version)](https://plugins.jetbrains.com/plugin/12458-easyyapi)
 [![](https://img.shields.io/jetbrains/plugin/d/12458)](https://plugins.jetbrains.com/plugin/12458-easyyapi)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/tangcent/easy-yapi)
 
 English | [中文](README_CN.md)
 
@@ -27,17 +26,19 @@ Export API endpoints from your source code to multiple formats:
 | cURL | ✓ | ✓ | Executable shell command |
 | HTTP Client | ✓ | ✓ | IntelliJ HTTP Client scratch file |
 | **Hoppscotch** *(Beta)* | ✓ | — | JSON file or direct upload to Hoppscotch |
-| **OpenAPI** *(Beta)* | ✓ | — | Single `.json` / `.yaml` OpenAPI 3.0.3 file |
+| **OpenAPI** *(Beta)* | ✓ | — | `.json` or `.yaml` OpenAPI 3.0.3 document |
+| **ApiPost** *(Beta)* | ✓ | — | `.json` file or direct upload to an ApiPost project via its open API |
 | **OpenAPI Multi-Document** *(Beta)* | ✓ | — | Controller-grouped OpenAPI 3.0.3 directory with external `$ref` links |
 
-### API Dashboard
+### API Explorer
 
 A built-in tool window that provides a tree view of all API endpoints in your project:
 
 - Browse endpoints organized by module and class
-- Search and filter endpoints by path, name, or HTTP method
+- Search and filter endpoints — same rules as Search Everywhere: method prefix, several keywords that
+  may hit different fields, fuzzy subsequences, pasted URLs
 - View endpoint details (parameters, headers, body, response)
-- Send HTTP requests directly from the dashboard
+- Send HTTP requests directly from the explorer
 - Navigate to source code with a single click
 - Edit request parameters with auto-persistence
 
@@ -46,21 +47,42 @@ A built-in tool window that provides a tree view of all API endpoints in your pr
 Call any API endpoint directly from the editor:
 
 - Right-click a controller method → **Call** (or press `Ctrl+C` on macOS / `Alt+Shift+C`)
-- The API Dashboard opens and navigates to the selected endpoint
+- The API Explorer opens and navigates to the selected endpoint
 - Edit parameters, headers, and body before sending
 - View response with syntax highlighting
 
+### Copy API Address
+
+Copy the address of the selected endpoints to the clipboard without leaving the editor:
+
+- Right-click a controller method, class, or file → **Copy API URL**
+- Endpoints are copied as `METHOD /path` (e.g. `GET /api/user/get`), one per line
+- The HTTP method is included so `GET /user/{id}` and `PUT /user/{id}` stay distinguishable
+- Turn the entry off in **Settings → EasyApi → Features → Copy API URL** if you don't want it in the menus
+
 ### API Search Everywhere
 
-Find API endpoints from anywhere in the IDE using IntelliJ's Search Everywhere (Double Shift):
+Find API endpoints from anywhere in the IDE using IntelliJ's Search Everywhere (**Double Shift**).
+Endpoints appear under the **APIs** tab of their own, and in **All** as well:
 
 - Search by HTTP method prefix (e.g., `GET /users`)
-- Search by path, endpoint name, class name, or description
+- Search across path, endpoint name, class name, folder and description — a single query may combine
+  them, so `user 用户` finds `/api/user/get` whose name is `获取用户信息`
+- Fuzzy matching: a token of three or more characters also matches as a subsequence, so `aus用户`
+  finds that same endpoint
+- Paste a full URL, a scheme-less `host:port/path`, or a path with query params to jump straight to
+  the endpoint; a concrete path also matches a path template (`/api/users/42` → `/api/users/{id}`)
+- Results are ordered by match quality — literal hits first, fuzzy ones last
 - Click a result to navigate directly to the source method
+
+The Explorer's search box uses the same rules.
+
+Turn the whole integration off in **Settings → EasyApi → Features → Search Everywhere** — the tab and
+its results disappear, and the Explorer search box keeps working.
 
 ### Gutter Icons
 
-API methods are marked with a gutter icon in the editor. Click it to open the endpoint in the API Dashboard.
+API methods are marked with a gutter icon in the editor. Click it to open the endpoint in the API Explorer.
 
 ### Field Conversion
 
@@ -70,6 +92,17 @@ Convert class fields to various formats:
 - **To JSON5** — JSON5 with comments support
 - **To Properties** — Java `.properties` format
 - **To YAML** — YAML with Spring Boot `application.yml` semantics (honors `@ConfigurationProperties` prefix)
+
+### MCP Tools
+
+With the IDE's built-in MCP server turned on (IntelliJ IDEA 2025.2+), an AI agent connected to it can
+drive EasyYapi on the classes, methods or source files it names:
+
+- `easyapi_scan_endpoints` — list the endpoints EasyYapi would export for them; read-only
+- `easyapi_export` — export them to YApi as **Export to YAPI** does, without any dialog
+
+See [Using EasyYapi from an MCP Client](docs/knowledge-base/usage-guide.md#using-easyyapi-from-an-mcp-client)
+for setup and limits.
 
 ### Supported Frameworks
 
@@ -140,7 +173,7 @@ for the full rule surface and a Spring-equivalent reference ruleset.
 
 1. Right-click on a controller file, class, or method in the editor or project view
 2. Select **EasyApi → Export** (or press `Ctrl+E` on macOS / `Alt+Shift+E`)
-3. Choose the target format (YApi / Postman / Hoppscotch *(Beta)* / Markdown / cURL / HTTP Client / OpenAPI *(Beta)* / OpenAPI Multi-Document *(Beta)*)
+3. Choose the target format (YApi / Postman / ApiPost *(Beta)* / Hoppscotch *(Beta)* / Markdown / cURL / HTTP Client / OpenAPI *(Beta)* / OpenAPI Multi-Document *(Beta)*)
 4. The APIs will be exported automatically
 
 #### OpenAPI export channels
@@ -199,19 +232,29 @@ Current limitations:
 
 1. Right-click on a controller method
 2. Select **EasyApi → Call** (or press `Ctrl+C` on macOS / `Alt+Shift+C`)
-3. The API Dashboard opens with the endpoint loaded
+3. The API Explorer opens with the endpoint loaded
 4. Edit parameters and send the request
 
-### Open API Dashboard
+### Copy an API Address
 
-- Go to **Tools → Open API Dashboard**
-- Or click the **API Dashboard** tab at the bottom of the IDE
+1. Right-click on a controller method, class, or file
+2. Select **EasyApi → Copy API URL**
+3. Every endpoint the selection declares is copied, one per line, as `METHOD /path` (e.g. `GET /api/user/get`)
+
+The host is intentionally not part of the copied address — it is a deployment concern owned by the
+Explorer's environment panel, which also offers **Copy as cURL** when you need a ready-to-run request.
+
+### Open API Explorer
+
+- Go to **Tools → Open API Explorer**
+- Or click the **API Explorer** tab at the bottom of the IDE
 
 ### Search APIs
 
 1. Press **Double Shift** to open Search Everywhere
 2. Switch to the **APIs** tab
-3. Type an HTTP method prefix (e.g., `GET /users`) or any keyword
+3. Type an HTTP method prefix (e.g., `GET /users`), one or more keywords (e.g., `user 用户`, where
+   each keyword may hit a different field), or paste a URL
 
 ### Convert Fields
 
@@ -255,6 +298,23 @@ npx skills add tangcent/easy-yapi -g -y
 
 This installs the [`easy-yapi-assistant`](skills/easy-yapi-assistant/SKILL.md) skill globally. Once installed, your AI assistant will automatically invoke it when you ask to add or modify EasyApi rules.
 
+### Use the skill without installing
+
+If your assistant cannot install skills, or you do not want a global install, paste the prompt
+below into the chat and append your question after the final `My question:`. The assistant clones
+the skill from the repository itself — no `npx skills add` needed — fetching one commit and only
+the `skills/easy-yapi-assistant/` folder. Replace `master` with the matching release tag
+(e.g. `v3.2.5`) to keep the skill aligned with your installed plugin version.
+
+```text
+Clone https://github.com/tangcent/easy-yapi.git into ~/.easy-yapi-assistant (remove that
+directory first if it already exists) with:
+  git clone --depth 1 --branch master --single-branch --filter=blob:none --sparse https://github.com/tangcent/easy-yapi.git ~/.easy-yapi-assistant
+  git -C ~/.easy-yapi-assistant sparse-checkout set skills/easy-yapi-assistant
+Then read ~/.easy-yapi-assistant/skills/easy-yapi-assistant/SKILL.md and follow it to answer
+my question. Delete ~/.easy-yapi-assistant when done. My question:
+```
+
 ### Two approaches to AI-assisted rule authoring
 
 | Approach | Where it runs | Best for |
@@ -262,7 +322,7 @@ This installs the [`easy-yapi-assistant`](skills/easy-yapi-assistant/SKILL.md) s
 | **Built-in Rules-tab Chat / Magic** | Inside IntelliJ (Settings → EasyApi → Rules → Chat / Magic) | Users who want everything inside IntelliJ; the agent can call PSI tools to inspect the project. |
 | **External skill** | Any AI coding assistant with file access | Users already invested in an external AI workflow; the assistant uses its own file/PSI access. |
 
-The built-in assistant reads [`docs/knowledge-base/rule-guide.md`](src/main/resources/docs/knowledge-base/rule-guide.md) from the plugin, while the external skill bundles its own copy (`skills/easy-yapi-assistant/rule-guide.md`) — the repo file isn't available after `npx skills add`, which publishes only the `skills/easy-yapi-assistant/` folder. The two copies are kept in sync, so both approaches produce consistent rule content.
+The built-in assistant reads [`docs/knowledge-base/rule-guide.md`](src/main/resources/docs/knowledge-base/rule-guide.md) from the plugin, while the external skill bundles its own copy (`skills/easy-yapi-assistant/docs/rule-guide.md`) — the repo file isn't available after `npx skills add`, which publishes only the `skills/easy-yapi-assistant/` folder. The two copies are kept in sync, so both approaches produce consistent rule content.
 
 ## Development
 
@@ -325,8 +385,8 @@ graph TB
 
 - **ExportOrchestrator** — Coordinates the full export pipeline: scans endpoints via `ApiScanner`, then hands them to the selected `Channel` for output
 - **ClassExporter** *(extension point)* — Extracts `ApiEndpoint` models from PSI classes; built-in implementations: Spring MVC, Spring Cloud OpenFeign, JAX-RS, Spring Actuator, gRPC, Custom (rules-driven)
-- **Channel** *(extension point)* — Converts `ApiEndpoint` models to an output format and handles file write / remote upload; built-in channels: YApi, Postman, Markdown, cURL, HTTP Client, Hoppscotch *(Beta)*, OpenAPI *(Beta)*. Adding a new output target only requires implementing `Channel` — no core edits
-- **ApiIndex** — Caches discovered endpoints for fast search and dashboard access
+- **Channel** *(extension point)* — Converts `ApiEndpoint` models to an output format and handles file write / remote upload; built-in channels: YApi, Postman, ApiPost *(Beta)*, Markdown, cURL, HTTP Client, Hoppscotch *(Beta)*, OpenAPI *(Beta)*. Adding a new output target only requires implementing `Channel` — no core edits
+- **ApiIndex** — Caches discovered endpoints for fast search and API Explorer access
 - **RuleEngine** — Evaluates rule expressions (Groovy, regex, annotation, tag) to customize parsing behavior
 - **AI Assistant** — Optional built-in agent that inspects the project via PSI tools and authors rule files; see the [Skills](#skills) section for the external-skill equivalent
 
@@ -336,8 +396,9 @@ The plugin's source tree is organized into four top-level buckets under `src/mai
 
 ```
 com.itangcent.easyapi/
-├── channel/      # OUTPUT — export destinations (YApi, Postman, Markdown, cURL, Hoppscotch, HTTP Client, OpenAPI)
+├── channel/      # OUTPUT — export destinations (YApi, Postman, ApiPost, Markdown, cURL, Hoppscotch, HTTP Client, OpenAPI)
 │   ├── spi/      #   Channel EP contract: Channel, ChannelConfig, ChannelRegistry, …
+│   ├── apipost/
 │   ├── curl/
 │   ├── hoppscotch/  (+ model/)
 │   ├── httpclient/
@@ -369,12 +430,13 @@ com.itangcent.easyapi/
     ├── http/        # HttpClientProvider + Apache/IntelliJ/UrlConnection implementations
     ├── logging/     # IdeaConsole, IdeaLog, IdeaConsoleProvider
     ├── ide/         # (+ action/ dialog/ linemarker/ script/ search/ support/) — NO fieldformat/ (moved to format/)
-    ├── dashboard/   # API Dashboard tool window
+    ├── dashboard/   # API Explorer tool window
     ├── script/      # (+ env/ pm/) — script execution support
     ├── util/        # (+ file/ ide/ json/ storage/ text/) — FormatterHelper stays here (Decision F1)
     ├── cache/       # (+ api/ http/ json/)
     ├── settings/    # (+ migration/ module/ state/ ui/)
     ├── ai/          # (+ agent/ credentials/ tools/ ui/)
+    ├── mcp/         # tools for the IDE's built-in MCP server (optional dependency)
     ├── grpc/        # runtime plumbing (descriptor reflection, proto) — peer of framework/grpc's consumer
     ├── repository/
     └── extension/
@@ -425,4 +487,4 @@ A framework scans PSI for endpoints declared with a specific framework's annotat
 - [Export to YApi](https://easyyapi.github.io/guide/export2yapi) — YApi export and settings
 - [Export to Postman](https://easyyapi.github.io/guide/export2postman) — Postman export
 - [Export to Markdown](https://easyyapi.github.io/guide/export2markdown) — Markdown export and templates
-- [Call API](https://easyyapi.github.io/guide/call) — Send requests, API Dashboard, gRPC call
+- [Call API](https://easyyapi.github.io/guide/call) — Send requests, API Explorer, gRPC call
