@@ -1,0 +1,41 @@
+name: EasyYapi upstream integration validation
+on:
+  push:
+    branches: [validation/upstream-sync-2026-12-01]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    name: Exact candidate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ec0d16c2bbdc4f88e7fd78695d7679cce9660819
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+      - name: Verify revision and run tests and plugin build
+        shell: pwsh
+        run: |
+          $expected = 'ec0d16c2bbdc4f88e7fd78695d7679cce9660819'
+          if ((git rev-parse HEAD).Trim() -ne $expected) { throw 'Wrong candidate SHA' }
+          $gradle = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
+          & $gradle test buildPlugin --stacktrace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: easy-yapi-verification-${{ matrix.os }}
+          path: |
+            build/test-results/test/
+            build/distributions/
+          if-no-files-found: warn
+          retention-days: 7
