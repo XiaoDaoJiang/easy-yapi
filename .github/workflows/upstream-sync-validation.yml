@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ec0d16c2bbdc4f88e7fd78695d7679cce9660819
+          ref: eded22b8882256a7aca771422aabc3f551c1ebb6
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -25,7 +25,7 @@ jobs:
       - name: Verify revision and run tests and plugin build
         shell: pwsh
         run: |
-          $expected = 'ec0d16c2bbdc4f88e7fd78695d7679cce9660819'
+          $expected = 'eded22b8882256a7aca771422aabc3f551c1ebb6'
           if ((git rev-parse HEAD).Trim() -ne $expected) { throw 'Wrong candidate SHA' }
           $gradle = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
           & $gradle test buildPlugin --stacktrace
