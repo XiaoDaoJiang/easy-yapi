@@ -5,24 +5,99 @@ All notable changes to the EasyAPI plugin will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [3.2.5] - 2026-09-11
+## [Unreleased] - Fork integration
+
+### Retained from the fork
+- Group sync actions in the Sync APIs submenu.
+- Sync changed APIs or append selectors to the sync manifest without exporting.
+- Preserve selector compatibility and redacted documentation examples.
+
+---
+
+## [3.2.8] - 2026-11-29
+
+### Fixed
+- use the names declared on Spring binding annotations (#1502)
+- omit read-only properties from query/form params (#1501)
+- keep plain Spring parameters required (#1500)
+- honor project-level pre-request scripts (#1498)
+
+### Improved
+- chore(ci): keep one status comment per PR (#1499)
+
+---
+
+## [3.2.7] - 2026-11-11
 
 ### Added
-- feat(ui): group sync actions in submenu
-- feat(sync): sync APIs from local changes
-- feat(sync): append changed APIs to manifest
-- feat(sync): Append local changes to sync list
+- add opt-in field.name strategies with mainstream acronym handling (#1494)
+- drop the API name repeated in the description (#1493)
+
+### Fixed
+- keep full config on rapid reloads (#1495)
+- resolve read-lock deadlock and harden config loading (#1491)
+
+### Changed
+- centralize API parse lifecycle hooks (#1489)
+
+### Improved
+- docs: add a no-install prompt for the AI skill (#1488)
+
+---
+
+## [3.2.6] - 2026-10-25
+
+### Added
+- let MCP clients scan API endpoints and export them to YApi (#1482, #1484)
+
+### Fixed
+- add missing Swagger 2 annotation attributes
+- support @ApiImplicitParam in swagger rules
+- export selected APIs and tolerate YApi nulls (#1476)
+- pass the 2025.3 compatibility check (#1478)
+- support exporting a contract method and its docs (#1475)
+- skip unit test and coverage for release PRs by branch name
+- use Messages.showDialog instead of the internal MessagesService
+- drop deprecated URL(String) and Messages.showChooseDialog
+- surface the server's rejection reason (#1471)
+- show record field comments in exported docs (#1473)
+
+### Improved
+- enhance(ai): sync outside edits before MCP scans
+- chore(skills): align agent skills with repo practice (#1477)
+- docs: drop the stale DeepWiki badge from READMEs (#1474)
+- chore(ci): bump the remaining github-script steps to v7
+- ci(verifier): write the verifier log outside build/
+- docs(knowledge-base): fix where Chat / Magic live; drop removed Help button (#1469)
+
+---
+
+## [3.2.5] - 2026-09-19
+
+### Added
+- feat(settings): turn off Search Everywhere (#1466)
+- feat(editor): copy API URL from context menu (#1464)
+- feat(search): match endpoints by address and name (#1465)
+- feat(channel): export APIs to ApiPost (#1462)
 - feat(dashboard): preview and save binary responses (#1453)
 
 ### Fixed
+- fix(settings): save unchecked extensions (#1463)
+- fix(export): let param.required override framework defaults for params and fields (#1459)
+- fix(docs): keep com.itangcent.easyapi package name in rule guide
 - fix(scan): eliminate API scan hangs and reduce scan cost (#1450)
 - fix(dashboard): format XML and HTML request/response bodies (#1451)
 - fix(dashboard): refresh pristine snapshot after Reset to Default (#1449)
 - fix(dashboard): merge model body with cached edits so new DTO fields appear (#1448)
 
+### Changed
+- refactor: Rename API Dashboard to API Explorer (#1467)
+- refactor(psi): remove dead @see tag resolution helpers (#1457)
+- refactor(rules): fluent HTTP, IR type vocabulary with declared-type refs; document and guard the AI subsystem (#1456)
+
 ### Improved
-- docs(privacy): redact local project identifiers
-- fix(sync): Keep appended API selectors usable
+- chore(scripts): stop daemons on memory pressure (#1454)
+- chore(ci): skip CI/CO/packaging for release PRs (#1445)
 
 ---
 

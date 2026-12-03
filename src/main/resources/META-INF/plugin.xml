@@ -15,6 +15,7 @@
     <depends optional="true" config-file="easy-api-groovy.xml">org.intellij.groovy</depends>
     <depends optional="true" config-file="easy-api-maven.xml">org.jetbrains.idea.maven</depends>
     <depends optional="true" config-file="easy-api-gradle.xml">org.jetbrains.plugins.gradle</depends>
+    <depends optional="true" config-file="easy-api-mcp.xml">com.intellij.mcpServer</depends>
 
     <extensions defaultExtensionNs="org.jetbrains.kotlin">
         <supportsKotlinPluginMode supportsK2="true"/>
@@ -30,6 +31,7 @@
              no longer hard-imports framework.<id>.* recognizer classes (DAG rule). -->
         <extensionPoint name="apiClassRecognizer" interface="com.itangcent.easyapi.core.export.recognizer.ApiClassRecognizer" area="IDEA_PROJECT" dynamic="true"/>
         <extensionPoint name="featureContributor" interface="com.itangcent.easyapi.core.feature.FeatureContributor" area="IDEA_PROJECT" dynamic="true"/>
+        <extensionPoint name="apiParseAspect" interface="com.itangcent.easyapi.core.export.aspect.ApiParseAspect" area="IDEA_PROJECT" dynamic="true"/>
     </extensionPoints>
 
     <extensions defaultExtensionNs="com.itangcent.idea.plugin.easy-yapi">
@@ -41,6 +43,13 @@
         <classExporter implementation="com.itangcent.easyapi.framework.springmvc.ActuatorEndpointExporter"/>
         <classExporter implementation="com.itangcent.easyapi.framework.grpc.GrpcClassExporter"/>
         <classExporter implementation="com.itangcent.easyapi.framework.custom.CustomClassExporter"/>
+        <!-- Lifecycle participants. The standard aspect fires the shared api.* events;
+             the custom aspect fires custom.* for the Custom framework only (order 1). -->
+        <apiParseAspect implementation="com.itangcent.easyapi.core.export.aspect.StandardRuleEventAspect"/>
+        <apiParseAspect implementation="com.itangcent.easyapi.framework.custom.CustomRuleEventAspect"/>
+        <!-- Post-processing (order 100): drops an API name duplicated as the
+             description's first line (issue #1487). -->
+        <apiParseAspect implementation="com.itangcent.easyapi.core.export.aspect.DescriptionTitleDedupAspect"/>
         <!-- register framework recognizers via EP.
              CompositeApiClassRecognizer discovers these via ExtensionPointName
              and filters by isEnabled(project) (settings-driven). -->
@@ -58,6 +67,7 @@
         <channel implementation="com.itangcent.easyapi.channel.hoppscotch.HoppscotchChannel"/>
         <channel implementation="com.itangcent.easyapi.channel.openapi.OpenApiChannel"/>
         <channel implementation="com.itangcent.easyapi.channel.openapi.multidocument.OpenApiMultiDocumentChannel"/>
+        <channel implementation="com.itangcent.easyapi.channel.apipost.ApipostChannel"/>
         <fieldFormatChannel implementation="com.itangcent.easyapi.format.json.JsonFieldFormatChannel"/>
         <fieldFormatChannel implementation="com.itangcent.easyapi.format.json5.Json5FieldFormatChannel"/>
         <fieldFormatChannel implementation="com.itangcent.easyapi.format.properties.PropertiesFieldFormatChannel"/>
@@ -105,6 +115,8 @@
 
         <projectService serviceImplementation="com.itangcent.easyapi.core.export.EndpointBuilder"/>
         <projectService serviceImplementation="com.itangcent.easyapi.core.export.ClassExporterRegistry"/>
+        <projectService serviceInterface="com.itangcent.easyapi.core.export.ExternalChangeSync"
+                        serviceImplementation="com.itangcent.easyapi.core.export.DefaultExternalChangeSync"/>
         <projectService serviceImplementation="com.itangcent.easyapi.channel.spi.ChannelRegistry"/>
         <projectService serviceImplementation="com.itangcent.easyapi.framework.spi.FrameworkRegistry"/>
         <!-- register EnvironmentSyncSupport SPI → Postman impl.
@@ -135,8 +147,19 @@
                              displayName="Backup"
                              id="easyapi.settings.EasyApiConfigurable.Backup"
                              instance="com.itangcent.easyapi.core.settings.ui.EasyApiBackupConfigurable"/>
+        <!-- This tool window's id is also its visible label: the platform resolves
+             a label as `("toolwindow.stripe." + id).replace(" ", "_")` against the
+             plugin's resource bundle and falls back to the raw id, and this plugin
+             declares no bundle. Production code looks the window up by that same
+             string, so `id` and every `getToolWindow(...)` argument must move
+             together — a one-sided rename makes the lookup return null with no
+             compiler or runtime complaint. ToolWindowLookupGuardTest enforces it.
+
+             `anchor` is written out even though it matches what a bottom-docked
+             window should be: the platform defaults to LEFT when the EP omits it,
+             so dropping the attribute would silently move the window to the left. -->
         <toolWindow
-                id="API Dashboard"
+                id="API Explorer"
                 icon="AllIcons.Toolwindows.WebToolWindow"
                 anchor="bottom"
                 factoryClass="com.itangcent.easyapi.core.dashboard.ApiDashboardToolWindowFactory"/>
@@ -165,6 +188,13 @@
                 <keyboard-shortcut first-keystroke="alt shift E" keymap="$default"/>
                 <keyboard-shortcut first-keystroke="control E" keymap="Mac OS X" replace-all="true"/>
                 <keyboard-shortcut first-keystroke="control E" keymap="Mac OS X 10.5+" replace-all="true"/>
+            </action>
+        </group>
+
+        <group id="EasyApiCopyGroup" text="Copy" description="Copy api addresses">
+            <action id="com.itangcent.idea.easy_api.actions.CopyApiUrlAction"
+                    class="com.itangcent.easyapi.core.ide.action.CopyApiUrlAction" text="Copy API URL"
+                    description="Copy the HTTP method and path of the selected API endpoints">
             </action>
         </group>
 
@@ -214,6 +244,7 @@
             <add-to-group group-id="GenerateGroup" anchor="last"/>
             <reference ref="EasyApiExportFromFileGroup"/>
             <reference ref="com.itangcent.idea.easy_api.actions.ChannelQuickExportGroup"/>
+            <reference ref="EasyApiCopyGroup"/>
             <reference ref="com.itangcent.idea.easy_api.actions.FieldFormatGroup"/>
             <reference ref="com.itangcent.idea.easy_api.actions.ApiSyncGroup"/>
         </group>
@@ -222,6 +253,7 @@
             <add-to-group group-id="EditorLangPopupMenu" anchor="last"/>
             <reference ref="EasyApiExportFromFileGroup"/>
             <reference ref="com.itangcent.idea.easy_api.actions.ChannelQuickExportGroup"/>
+            <reference ref="EasyApiCopyGroup"/>
             <reference ref="com.itangcent.idea.easy_api.actions.FieldFormatGroup"/>
             <reference ref="com.itangcent.idea.easy_api.actions.ApiSyncGroup"/>
         </group>
@@ -230,14 +262,15 @@
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
             <reference ref="EasyApiExportFromFileGroup"/>
             <reference ref="com.itangcent.idea.easy_api.actions.ChannelQuickExportGroup"/>
+            <reference ref="EasyApiCopyGroup"/>
             <reference ref="com.itangcent.idea.easy_api.actions.ApiSyncGroup"/>
         </group>
 
         <action
                 id="com.itangcent.idea.easy_api.actions.OpenDashboardAction"
                 class="com.itangcent.easyapi.core.ide.action.OpenApiDashboardAction"
-                text="Open API Dashboard"
-                description="Open API Dashboard tool window">
+                text="Open API Explorer"
+                description="Open the API Explorer tool window">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
 

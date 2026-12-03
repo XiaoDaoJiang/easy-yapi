@@ -1,5 +1,6 @@
 package com.itangcent.easyapi.core.extension
 
+import com.itangcent.easyapi.core.export.ApiEndpoint
 import com.itangcent.easyapi.core.export.HttpMethod
 import com.itangcent.easyapi.core.export.httpMetadata
 import com.itangcent.easyapi.core.psi.JsonOption
@@ -422,6 +423,10 @@ class BuiltInExtensionModelAndSpringMvcScenarioTest : EasyApiLightCodeInsightFix
                 "io/swagger/annotations/ApiModel.java",
                 "io/swagger/annotations/ApiModelProperty.java",
                 "io/swagger/annotations/ApiOperation.java",
+                "io/swagger/annotations/ApiImplicitParam.java",
+                "io/swagger/annotations/ApiImplicitParams.java",
+                "io/swagger/annotations/ApiResponse.java",
+                "io/swagger/annotations/ApiResponses.java",
                 "api/swagger/ProductDTO.java",
                 "api/swagger/ProductController.java"
             )
@@ -453,14 +458,23 @@ class BuiltInExtensionModelAndSpringMvcScenarioTest : EasyApiLightCodeInsightFix
                 scenarioMessage(scenario, "assert", "Swagger renamed model field"),
                 model.fields.containsKey("skuCode")
             )
+            assertEquals(
+                scenarioMessage(scenario, "assert", "Swagger @ApiModelProperty example"),
+                "SKU-0001",
+                model.fields.getValue("skuCode").demo
+            )
+            assertNull(
+                scenarioMessage(scenario, "assert", "Swagger field without an example"),
+                model.fields.getValue("stock").demo
+            )
 
             val endpoints = services.springMvcExporter.export(controller)
             val getEndpoint = requireNotNull(endpoints.singleOrNull {
                 it.httpMetadata?.path == "/product/get/{id}" && it.httpMetadata?.method == HttpMethod.GET
             })
             assertEquals(
-                scenarioMessage(scenario, "assert", "Swagger endpoint description"),
-                "Get product by ID",
+                scenarioMessage(scenario, "assert", "Swagger endpoint description deduplicated from its title"),
+                "",
                 getEndpoint.description
             )
             assertTrue(
@@ -472,7 +486,176 @@ class BuiltInExtensionModelAndSpringMvcScenarioTest : EasyApiLightCodeInsightFix
                 scenarioMessage(scenario, "assert", "Swagger hidden query parameter"),
                 listEndpoint.httpMetadata?.parameters.orEmpty().none { it.name == "filter" }
             )
+
+            assertImplicitParams(scenario, endpoints)
+            assertApiOperationAttributes(scenario, endpoints)
+            assertApiResponses(scenario, endpoints)
+            assertParamExample(scenario, endpoints)
         }
+    }
+
+    /**
+     * `@ApiImplicitParam(s)` declares parameters that have no matching Java
+     * signature (typically headers). The `export.after` rules in `swagger.config`
+     * push them onto the endpoint after the Spring MVC binding pass.
+     */
+    private fun assertImplicitParams(
+        scenario: ResolvedBuiltInExtensionScenario,
+        endpoints: List<ApiEndpoint>
+    ) {
+        val implicitEndpoint = requireNotNull(endpoints.singleOrNull {
+            it.httpMetadata?.path == "/product/implicit"
+        }) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParams endpoint")
+        }
+        val headers = implicitEndpoint.httpMetadata?.headers.orEmpty().associateBy { it.name }
+
+        assertTrue(
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParams header names"),
+            headers.containsKey("Authorization") && headers.containsKey("tenantId")
+        )
+        assertEquals(
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParams required header"),
+            true,
+            headers["Authorization"]?.required
+        )
+        assertEquals(
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParams header description"),
+            "token令牌",
+            headers["Authorization"]?.description
+        )
+        val implicitParam = requireNotNull(
+            implicitEndpoint.httpMetadata?.parameters.orEmpty().singleOrNull { it.name == "traceId" }
+        ) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParams query parameter")
+        }
+        assertEquals(
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParams query default value"),
+            "0",
+            implicitParam.defaultValue
+        )
+        assertFalse(
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParams optional query parameter"),
+            implicitParam.required
+        )
+
+        val singleEndpoint = requireNotNull(endpoints.singleOrNull {
+            it.httpMetadata?.path == "/product/implicit/single"
+        }) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParam endpoint")
+        }
+        val singleHeader = requireNotNull(
+            singleEndpoint.httpMetadata?.headers.orEmpty().singleOrNull { it.name == "X-Trace-Id" }
+        ) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParam header")
+        }
+        assertFalse(
+            scenarioMessage(scenario, "assert", "Swagger @ApiImplicitParam optional header"),
+            singleHeader.required
+        )
+    }
+
+    /**
+     * `@ApiOperation` carries more than its title: `notes` merges into the same
+     * description, `hidden` drops the operation, and `httpMethod` is the fallback
+     * method for a mapping that declares none.
+     */
+    private fun assertApiOperationAttributes(
+        scenario: ResolvedBuiltInExtensionScenario,
+        endpoints: List<ApiEndpoint>
+    ) {
+        val updateEndpoint = requireNotNull(endpoints.singleOrNull {
+            it.httpMetadata?.path == "/product/update"
+        }) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiOperation notes endpoint")
+        }
+        assertEquals(
+            scenarioMessage(scenario, "assert", "Swagger @ApiOperation notes without the duplicated title"),
+            "Requires the product to exist",
+            updateEndpoint.description
+        )
+
+        assertNull(
+            scenarioMessage(scenario, "assert", "Swagger @ApiOperation hidden"),
+            endpoints.singleOrNull { it.httpMetadata?.path == "/product/cleanup" }
+        )
+
+        val disableEndpoint = requireNotNull(endpoints.singleOrNull {
+            it.httpMetadata?.path == "/product/disable"
+        }) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiOperation httpMethod endpoint")
+        }
+        assertEquals(
+            scenarioMessage(scenario, "assert", "Swagger @ApiOperation httpMethod"),
+            HttpMethod.DELETE,
+            disableEndpoint.httpMetadata?.method
+        )
+    }
+
+    /**
+     * `@ApiResponse` / `@ApiResponses` append the declared status code and
+     * message to the endpoint description. Response headers are intentionally
+     * not routed anywhere — see the note in `swagger.config`.
+     */
+    private fun assertApiResponses(
+        scenario: ResolvedBuiltInExtensionScenario,
+        endpoints: List<ApiEndpoint>
+    ) {
+        val deleteEndpoint = requireNotNull(endpoints.singleOrNull {
+            it.httpMetadata?.path == "/product/delete"
+        }) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiResponse endpoint")
+        }
+        assertTrue(
+            scenarioMessage(scenario, "assert", "Swagger @ApiResponse description"),
+            deleteEndpoint.description.orEmpty().contains("**response 404**: product not found")
+        )
+
+        val reserveEndpoint = requireNotNull(endpoints.singleOrNull {
+            it.httpMetadata?.path == "/product/reserve"
+        }) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiResponses endpoint")
+        }
+        val reserveDescription = reserveEndpoint.description.orEmpty()
+        assertTrue(
+            scenarioMessage(scenario, "assert", "Swagger @ApiResponses description"),
+            reserveDescription.contains("**response 400**: bad request") &&
+                    reserveDescription.contains("**response 409**: stock conflict")
+        )
+    }
+
+    /**
+     * `@ApiParam#example` feeds `param.demo`. A parameter without an example
+     * must not pick up an empty one, so the absent case is pinned too.
+     */
+    private fun assertParamExample(
+        scenario: ResolvedBuiltInExtensionScenario,
+        endpoints: List<ApiEndpoint>
+    ) {
+        val examplesEndpoint = requireNotNull(endpoints.singleOrNull {
+            it.httpMetadata?.path == "/product/examples"
+        }) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiParam example endpoint")
+        }
+        val page = requireNotNull(
+            examplesEndpoint.httpMetadata?.parameters.orEmpty().singleOrNull { it.name == "page" }
+        ) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiParam example parameter")
+        }
+        assertEquals(
+            scenarioMessage(scenario, "assert", "Swagger @ApiParam example"),
+            "1",
+            page.example
+        )
+        val size = requireNotNull(
+            examplesEndpoint.httpMetadata?.parameters.orEmpty().singleOrNull { it.name == "size" }
+        ) {
+            scenarioMessage(scenario, "assert", "Swagger @ApiParam example-less parameter")
+        }
+        assertNull(
+            scenarioMessage(scenario, "assert", "Swagger parameter without an example"),
+            size.example
+        )
     }
 
     fun testSwagger3ScenarioExportsStructuredMetadata() = runTest {
@@ -530,6 +713,32 @@ class BuiltInExtensionModelAndSpringMvcScenarioTest : EasyApiLightCodeInsightFix
             assertNull(
                 scenarioMessage(scenario, "assert", "OpenAPI hidden endpoint"),
                 endpoints.singleOrNull { it.httpMetadata?.path == "/order/internal" }
+            )
+
+            // Method-level `@Parameter` (no matching argument) is only reachable through
+            // `export.after[@io.swagger.v3.oas.annotations.Parameter]`, which runs
+            // `resolve_parameter` -> `api.setParam(name, null, required, desc, example)`.
+            // Without this assertion the swagger3 `export.after` rules have no direct coverage:
+            // name/required/hidden above all come from other keys.
+            val searchEndpoint = requireNotNull(
+                endpoints.singleOrNull { it.httpMetadata?.path == "/order/search" }
+            ) { scenarioMessage(scenario, "assert", "OpenAPI search endpoint") }
+            val keyword = requireNotNull(
+                searchEndpoint.httpMetadata?.parameters.orEmpty().singleOrNull { it.name == "keyword" }
+            ) { scenarioMessage(scenario, "assert", "export.after[Parameter] added the query param") }
+            assertEquals(
+                scenarioMessage(scenario, "assert", "export.after[Parameter] description"),
+                "search keyword",
+                keyword.description
+            )
+            assertTrue(
+                scenarioMessage(scenario, "assert", "export.after[Parameter] required"),
+                keyword.required
+            )
+            assertEquals(
+                scenarioMessage(scenario, "assert", "export.after[Parameter] example"),
+                "phone",
+                keyword.example
             )
         }
     }

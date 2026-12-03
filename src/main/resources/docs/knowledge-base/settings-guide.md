@@ -35,10 +35,13 @@ Framework recognition and output formatting.
 | Infer Return Main | `true` | Extract the inner type of wrapper types (e.g., `Mono<T>` → `T`) | `inferReturnMain` |
 | Query Expanded | `true` | Expand query parameters in the exported tree | `queryExpanded` |
 | Form Expanded | `true` | Expand form parameters in the exported tree | `formExpanded` |
+| Remove API Name in Description | `true` | When the exported description's first non-blank line equals the API name, drop that line (the name and description come from the same comment) | `removeDuplicateTitleFromDescription` |
 | Output Charset | `UTF-8` | Character encoding for exported files | `outputCharset` |
 | Log Level | `100` (SILENT) | Console verbosity. Lower = more verbose. `100`=SILENT, `50`=WARN, `20`=INFO, `10`=DEBUG, `0`=TRACE | `logLevel` |
 | API Scanning | `true` | Master toggle for API scanning. When `false`, auto-scan, concurrent scan, and the gutter icon (which navigates via the API index) are all forced off. | `apiScanEnabled` |
 | Gutter Icon | `true` | Show gutter icons for API endpoints in the editor (only effective when API scanning is enabled) | `gutterIconEnabled` |
+| Copy API URL | `true` | Show the **Copy API URL** context-menu action, which copies the address (`METHOD /path`) of every selected endpoint | `copyApiUrlEnabled` |
+| Search Everywhere | `true` | List API endpoints in IntelliJ's Search Everywhere under their own **APIs** tab. Reads the retained API index, which an API Explorer refresh refills even while API scanning is off, so it is independent of the API Scanning toggle. | `searchEverywhereEnabled` |
 | Switch Notice | `true` | Show a notification when switching settings scope | `switchNotice` |
 
 ---
@@ -107,14 +110,22 @@ Plugin extension codes for custom behavior.
 |-------|---------|--------|----------|
 | Extension Configs | *(default codes)* | Extension configuration codes (comma-separated) | `extensionConfigs` |
 
+Codes are comma-separated. An extension that is enabled by default stays
+enabled unless it is written as `-<code>` — for example `spring,-swagger` keeps
+every default extension except `swagger`. Unchecking an extension in the
+**Extensions** tab persists an explicit `-<code>` entry, so a deselected
+default extension stays deselected after save + reopen instead of falling back
+to its default.
+
 ---
 
 ## Rules
 
 Rule file management. EasyYapi 3.0 discovers rule files by **folder**, not by
 an explicit list. The tab has three sub-tabs — **Project**,
-**Global**, **Remote** — and a bottom action bar with **Chat**, **Magic**, and
-**Help** buttons that host the inline AI assistant.
+**Global**, **Remote**. The tab itself carries no action bar; the AI assistant
+lives in the Rule File Editor dialog opened from a rule file row (see
+[Rule File Editor dialog](#rule-file-editor-dialog)).
 
 ### Project sub-tab
 
@@ -148,14 +159,15 @@ Remote configuration sources (URLs that return rule/config content).
 |-------|---------|--------|----------|
 | Remote Config | *(empty)* | Array of remote config URLs | `remoteConfig` |
 
-### Bottom action bar
+### Rule File Editor dialog
+
+Add / edit on a rule file row opens the Rule File Editor dialog, whose bottom
+bar hosts the AI assistant:
 
 - **Chat** — reveals the inline AI chat panel. Type a request in natural
   language; the assistant reads your rules, reasons, and proposes content.
 - **Magic** — runs a built-in "review and improve" instruction that also asks
   the assistant to detect custom framework patterns that lack a rule.
-- **Help** — opens the knowledge-base overview (`docs/knowledge-base/README.md`)
-  in the editor. The file is copied to the project cache directory first.
 
 ---
 
@@ -191,7 +203,7 @@ gRPC support configuration.
 | Field | Default | Effect | Property |
 |-------|---------|--------|----------|
 | Enable gRPC | `true` | Recognize gRPC service definitions | `grpcEnable` |
-| gRPC Call Enabled | `false` | Enable gRPC call execution from the dashboard | `grpcCallEnabled` |
+| gRPC Call Enabled | `false` | Enable gRPC call execution from the API Explorer | `grpcCallEnabled` |
 | Artifact Configs | *(empty)* | Array of protobuf artifact configuration strings | `grpcArtifactConfigs` |
 | Additional Jars | *(empty)* | Array of additional JAR paths for gRPC stub resolution | `grpcAdditionalJars` |
 | Repositories | *(empty)* | Array of repository URLs for artifact resolution | `grpcRepositories` |

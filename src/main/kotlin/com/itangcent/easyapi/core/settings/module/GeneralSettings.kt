@@ -15,13 +15,26 @@ data class GeneralSettings(
     /**
      * Master toggle for API scanning. When `false`, all scanning features
      * (auto-scan, concurrent scan) and index-dependent features (gutter icon,
-     * which navigates via the API index) are disabled. The API Dashboard and
+     * which navigates via the API index) are disabled. The API Explorer and
      * gutter icon both depend on the API index that scanning produces.
      */
     @StorageScope(Scope.APPLICATION) var apiScanEnabled: Boolean = true,
     @StorageScope(Scope.APPLICATION) var autoScanEnabled: Boolean = true,
     @StorageScope(Scope.APPLICATION) var concurrentScanEnabled: Boolean = false,
     @StorageScope(Scope.APPLICATION) var gutterIconEnabled: Boolean = true,
+    /**
+     * Enables the `Copy API URL` context-menu entry, which copies the address
+     * (`METHOD /path`) of every endpoint in the selection to the clipboard.
+     */
+    @StorageScope(Scope.APPLICATION) var copyApiUrlEnabled: Boolean = true,
+    /**
+     * Enables the Search Everywhere integration, which lists API endpoints in
+     * IntelliJ's Search Everywhere (double `Shift`) under their own APIs tab.
+     * It reads the retained API index, which a one-shot Dashboard refresh fills
+     * even while API scanning is off, so this setting is independent of
+     * [apiScanEnabled].
+     */
+    @StorageScope(Scope.APPLICATION) var searchEverywhereEnabled: Boolean = true,
     @StorageScope(Scope.APPLICATION) var switchNotice: Boolean = true,
     @StorageScope(Scope.APPLICATION) var logLevel: Int = 100,
     @StorageScope(Scope.APPLICATION) var outputCharset: String = "UTF-8",
@@ -40,6 +53,8 @@ data class GeneralSettings(
         if (autoScanEnabled != other.autoScanEnabled) return false
         if (concurrentScanEnabled != other.concurrentScanEnabled) return false
         if (gutterIconEnabled != other.gutterIconEnabled) return false
+        if (copyApiUrlEnabled != other.copyApiUrlEnabled) return false
+        if (searchEverywhereEnabled != other.searchEverywhereEnabled) return false
         if (switchNotice != other.switchNotice) return false
         if (logLevel != other.logLevel) return false
         if (outputCharset != other.outputCharset) return false
@@ -57,6 +72,8 @@ data class GeneralSettings(
         result = 31 * result + autoScanEnabled.hashCode()
         result = 31 * result + concurrentScanEnabled.hashCode()
         result = 31 * result + gutterIconEnabled.hashCode()
+        result = 31 * result + copyApiUrlEnabled.hashCode()
+        result = 31 * result + searchEverywhereEnabled.hashCode()
         result = 31 * result + switchNotice.hashCode()
         result = 31 * result + logLevel
         result = 31 * result + outputCharset.hashCode()

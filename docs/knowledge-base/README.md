@@ -1,8 +1,8 @@
 # EasyYapi Knowledge Base
 
 Welcome to the EasyYapi knowledge base. This is the canonical documentation the
-in-IDE AI assistant reads via its `get_plugin_doc` tool, and the page the Rules
-tab's **Help** button opens.
+in-IDE AI assistant reads via its `get_plugin_doc` tool, and the same set of
+pages the external `easy-yapi-assistant` skill bundles.
 
 ## When do you need a custom rule?
 
@@ -35,7 +35,7 @@ each.
 | [Index](index.md) | A flat map of every topic → page. Start here when you don't know which page to read. |
 | [Rule Authoring Guide](rule-guide.md) | Rule file format, the full rule-key catalog, filter syntax, expression prefixes, recipes, the Custom-Pattern Catalog, and AI-assisted authoring. |
 | [Settings Guide](settings-guide.md) | Every field in Settings → EasyYapi, grouped by tab, with the underlying `Settings` property name. |
-| [Usage Guide](usage-guide.md) | End-user workflows: install, first export, API Dashboard, search, field conversion, pre/post scripts, AI-assisted rule creation. |
+| [Usage Guide](usage-guide.md) | End-user workflows: install, first export, API Explorer, search, field conversion, pre/post scripts, AI-assisted rule creation, calling EasyYapi from an MCP client. |
 | [Postman Script Reference](postman-script-reference.md) | The Postman-compatible `pm.*` Groovy API for pre-request / post-response scripts. |
 
 ## Where rules live (3.0 model)
@@ -58,13 +58,13 @@ the **Enabled** box next to the file. Disabled paths are persisted in
 
 ## AI-assisted rule authoring
 
-The Rules tab has three buttons in its bottom action bar:
+Opening a rule file from the Rules tab (add or edit) opens the Rule File Editor
+dialog, whose bottom bar hosts the AI assistant:
 
 - **Chat** — reveals the inline AI chat panel. Type a request in natural
   language; the assistant reads your rules, reasons, and proposes content.
 - **Magic** — runs a built-in "review and improve" instruction that also
   asks the assistant to detect custom framework patterns that lack a rule.
-- **Help** — opens this page.
 
 The assistant **never writes files without your explicit approval**. Every
 state-changing action tool requires an Approve click. See the

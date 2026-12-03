@@ -31,8 +31,8 @@ import javax.swing.JSeparator
  *  - Variable resolution: when to resolve `{{var}}`/`${var}` placeholders against
  *    the active environment before formatting. See [CurlRenderMode.desc] for the
  *    per-option description shown in the combo.
- *  - Copy from edited endpoint: when on, the Dashboard "Copy as cURL" action
- *    uses the endpoint with dashboard UI edits applied (path, headers, params,
+ *  - Copy from edited endpoint: when on, the API Explorer "Copy as cURL" action
+ *    uses the endpoint with UI edits applied (path, headers, params,
  *    body). When off, the original source-code endpoint is used.
  *  - 5 formatting flags: defaults for the [CurlFormatOptions] used at export
  *    time. The export dialog's options panel can override per-export.
@@ -59,9 +59,9 @@ class CurlSettingsPanel(private val project: Project) : SettingsPanel<Settings> 
         }
     }
 
-    private val copyFromEditedCb = JBCheckBox("Copy as cURL uses dashboard-edited endpoint").apply {
-        toolTipText = "When on, the Dashboard right-click \"Copy as cURL\" action uses the endpoint with " +
-            "dashboard edits applied (path, headers, params, body from the UI fields). " +
+    private val copyFromEditedCb = JBCheckBox("Copy as cURL uses endpoint edited in API Explorer").apply {
+        toolTipText = "When on, the API Explorer right-click \"Copy as cURL\" action uses the endpoint with " +
+            "edits applied (path, headers, params, body from the UI fields). " +
             "When off (default), the original source-code endpoint is used."
     }
 
@@ -80,8 +80,8 @@ class CurlSettingsPanel(private val project: Project) : SettingsPanel<Settings> 
     private val includeResponseExampleCb = JBCheckBox("Append response body example as comment").apply {
         toolTipText = "Append a `# Response:` comment with the response body JSON (default: off). No-op for gRPC."
     }
-    private val runPreScriptsCb = JBCheckBox("Run pre-request scripts (folder + API)").apply {
-        toolTipText = "When on, folder- and class-level pre-request scripts are run before generating each " +
+    private val runPreScriptsCb = JBCheckBox("Run pre-request scripts (project + folder + API)").apply {
+        toolTipText = "When on, project-, folder- and class-level pre-request scripts are run before generating each " +
             "cURL command (export + Copy-as-cURL), so script-driven header injection / auth tokens / body " +
             "rewriting are reflected in the output. Default: off (no script machinery invoked, " +
             "byte-identical output). The export dialog can override per-export."

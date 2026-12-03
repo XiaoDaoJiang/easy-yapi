@@ -1,3 +1,5 @@
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
+
 plugins {
     kotlin("jvm") version "2.1.0"
     id("org.jetbrains.intellij.platform") version "2.11.0"
@@ -43,7 +45,8 @@ dependencies {
             "org.jetbrains.plugins.gradle",
             "org.jetbrains.kotlin",
             "org.intellij.groovy",
-            "org.intellij.intelliLang"
+            "org.intellij.intelliLang",
+            "com.intellij.mcpServer"
         )
         plugin("org.intellij.scala:2025.2.51")
         pluginVerifier()
@@ -117,6 +120,15 @@ dependencies {
     testImplementation("com.google.guava:guava:33.0.0-jre")
     testImplementation("com.google.guava:failureaccess:1.0.2")
     testImplementation("javax.annotation:javax.annotation-api:1.3.2")
+
+    // OAS 3.0 compliance verification for the channel/openapi output (test only
+    // — see NFR-6 / AC-10). Deliberately NOT on `implementation`: it transitively
+    // pulls jackson and snakeyaml newer than the versions pinned for the plugin
+    // runtime, so shipping it would bloat the JAR and raise classpath-conflict
+    // risk. Compliance must fail CI, not surface as a runtime warning.
+    testImplementation("io.swagger.parser.v3:swagger-parser:2.1.27") {
+        exclude(group = "org.slf4j", module = "slf4j-simple")
+    }
 }
 
 protobuf {
@@ -191,6 +203,36 @@ intellijPlatform {
             sinceBuild = pluginSinceBuild.get()
             untilBuild = provider { pluginUntilBuild }
         }
+    }
+
+    // Compatibility verification. The verifier is the same tool behind the Marketplace
+    // compatibility report, so running it here catches problems before a plugin upload does.
+    pluginVerification {
+        // Required, not optional: with org.jetbrains.intellij.platform 2.11.0, leaving `ides`
+        // unset makes verifyPlugin fail with "No IDE versions configured for verification"
+        // before it ever reaches the verification step, despite the documented recommended()
+        // fallback. `recommended()` resolves the same IDE set Marketplace verifies against.
+        ides {
+            recommended()
+        }
+
+        // DEPRECATED_API_USAGES is deliberately excluded: a deprecated usage should be visible
+        // without turning the build red, so the CI job surfaces those findings as annotations
+        // instead. The three levels below are the plugin defaults, listed explicitly so the
+        // failure set cannot drift when the Gradle plugin is upgraded.
+        //
+        // "Visible without turning the build red" applies to deprecations reported on IDEs
+        // *newer* than the since-build. Deprecations on the since-build IDE itself are
+        // blocking, but one level up: the "Check since-build deprecations" step of
+        // .github/workflows/ci.yml fails on them, not this task. See
+        // .skills/compat-fixer/SKILL.md.
+        failureLevel.set(
+            listOf(
+                VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
+                VerifyPluginTask.FailureLevel.INTERNAL_API_USAGES,
+                VerifyPluginTask.FailureLevel.OVERRIDE_ONLY_API_USAGES,
+            ),
+        )
     }
 
     buildSearchableOptions = false
@@ -415,6 +457,40 @@ val syncRuleContexts by tasks.registering(JavaExec::class) {
     outputs.files(fileTree(ruleKeySchemeSkillDir) { include("rule-contexts.json", "rule-contexts.md") })
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Code-derived fact sheets (tools / locales / extension points)
+//
+// `SkillFactsExporter` writes three small generated references into the skill:
+// `tools.md` (the AI-tool inventory read from the three registries in
+// `core/ai/tools/RuleTools.kt`), `locales.md` (the bundled Markdown-template
+// locales), and `extensions.md` (the `plugin.xml` EP declarations + registered
+// implementations). They replace hand-maintained enumerations in SKILL.md /
+// rule-guide.md that could drift silently.
+//
+// Reflects main classes (tools + BundledLanguageTemplates), so it runs off the
+// test output + test compile classpath — like `syncRuleContexts`, standalone,
+// not on `processResources`.
+// ─────────────────────────────────────────────────────────────────────────────
+val syncSkillFacts by tasks.registering(JavaExec::class) {
+    group = "documentation"
+    description = "Generate tools.md / locales.md / extensions.md into the easy-yapi-assistant skill from the tool registries, the locale registry, and plugin.xml."
+
+    dependsOn("classes", "testClasses")
+    val kotlinRuntime = configurations.detachedConfiguration(
+        dependencies.create("org.jetbrains.kotlin:kotlin-stdlib:2.1.0")
+    )
+    classpath = sourceSets.test.get().output + sourceSets.test.get().compileClasspath + kotlinRuntime
+    mainClass.set("com.itangcent.easyapi.tooling.SkillFactsExporter")
+    args(ruleKeySchemeSkillDir.absolutePath)
+
+    inputs.file(file("src/test/kotlin/com/itangcent/easyapi/tooling/SkillFactsExporter.kt"))
+    inputs.file(file("src/main/resources/META-INF/plugin.xml"))
+    inputs.dir(file("src/main/kotlin/com/itangcent/easyapi/core/ai/tools"))
+    inputs.dir(file("src/main/kotlin/com/itangcent/easyapi/channel/markdown/template"))
+    inputs.dir(file("skills/easy-yapi-assistant/scripts"))
+    outputs.files(fileTree(ruleKeySchemeSkillDir) { include("tools.md", "locales.md", "extensions.md") })
+}
+
 // Ensure the JAR always ships docs synced from the canonical source.
 // `syncRuleKeySchemes` is intentionally NOT wired into the build: it depends on
 // `classes` (to run the exporter) and only needs to re-run before committing a
@@ -429,14 +505,16 @@ tasks.named("processResources") {
 //
 // One command to refresh the entire `skills/easy-yapi-assistant` mirror: the
 // knowledge base, the agent catalog (detection + key-guides), the rule-key
-// scheme catalog, and the rule script-context catalog. `syncRuleKeySchemes`
-// and `syncRuleContexts` depend on `classes` (they run a reflective exporter),
-// so they are kept out of `processResources` and run here on demand — trigger
-// them by hand (or let the content-guard tests fail) before committing any
-// rule-key / scheme / renderer change.
+// scheme catalog, the rule script-context catalog, and the code-derived fact
+// sheets (tools / locales / extensions). The exporters depend on `classes`
+// (they run reflectively), so they are kept out of `processResources` and run
+// here on demand — trigger them by hand (or let the content-guard tests fail)
+// before committing any rule-key / scheme / renderer change.
 // ─────────────────────────────────────────────────────────────────────────────
 tasks.register("syncSkill") {
     group = "documentation"
-    description = "Refresh the entire easy-yapi-assistant skill mirror (knowledge base, agent catalog, rule-key schemes, rule contexts)."
-    dependsOn("syncKnowledgeBase", "syncAgentCatalog", "syncRuleKeySchemes", "syncRuleContexts")
+    description = "Refresh the entire easy-yapi-assistant skill mirror (knowledge base, agent catalog, rule-key schemes, rule contexts, fact sheets)."
+    dependsOn(
+        "syncKnowledgeBase", "syncAgentCatalog", "syncRuleKeySchemes", "syncRuleContexts", "syncSkillFacts"
+    )
 }

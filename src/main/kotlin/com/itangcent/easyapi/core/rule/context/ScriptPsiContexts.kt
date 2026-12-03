@@ -18,6 +18,7 @@ import com.itangcent.easyapi.core.psi.type.ResolvedParam
 import com.itangcent.easyapi.core.psi.type.ResolvedType
 import com.itangcent.easyapi.core.psi.type.SpecialTypeHandler
 import com.itangcent.easyapi.core.psi.type.TypeResolver
+import com.itangcent.easyapi.core.util.BeanPropertyNames
 import kotlinx.coroutines.runBlocking
 
 //region Context Type Interfaces
@@ -91,9 +92,32 @@ interface ClassContext : ItContext {
     fun isInterface(): Boolean
     fun isAnnotationType(): Boolean
     fun isEnum(): Boolean
+
+    /**
+     * Whether this class *is* a primitive keyword (`int`, `boolean`, …).
+     *
+     * Always `false` for a [ClassContext]: a PSI class cannot be named by a reserved
+     * keyword. Primitives and their wrappers are only observable through [type]
+     * ([ScriptTypeContext]), where [ScriptTypeContext.isPrimitive] and
+     * [ScriptTypeContext.isPrimitiveWrapper] split the two.
+     */
     fun isPrimitive(): Boolean
+
+    /**
+     * Whether this class is a boxed primitive wrapper (`java.lang.Integer`, …).
+     *
+     * Compared against the **fully qualified** class name — the shared
+     * [SpecialTypeHandler] table is keyed by FQN, so a class merely *named* `Integer`
+     * (e.g. `com.test.Integer`) must not match.
+     */
     fun isPrimitiveWrapper(): Boolean
+
+    /**
+     * Whether this class is a "normal" scalar leaf: a boxed wrapper, `java.lang.String`
+     * or `java.lang.Object`.
+     */
     fun isNormalType(): Boolean
+
     fun qualifiedName(): String?
     fun packageName(): String?
     fun isPublic(): Boolean
@@ -141,14 +165,17 @@ interface MethodContext : ItContext {
     fun isSynchronized(): Boolean
     fun isNative(): Boolean
     /**
-     * Returns the underlying field name derived from this method's name.
+     * Returns the property name derived from this method's name, following
+     * `java.beans.Introspector.decapitalize`:
      *
-     * - `getCode` → `code`
+     * - `getCode` / `setCode` → `code`
      * - `isActive` → `active`
-     * - `name` (or any non-getter/non-is method) → returned as-is
+     * - `getURLValue` → `URLValue` (two leading capitals are preserved)
+     * - `name` (or any non-accessor method) → returned as-is
      *
-     * Useful for mapping getter methods to their backing instance fields
-     * (e.g. Jackson `@JsonValue` on a getter).
+     * Keeping the acronym intact lets a `URLValue` field and its accessors
+     * resolve to the same property. Together with [FieldContext.fieldName],
+     * this lets rules treat a field and its accessors as one property.
      */
     fun fieldName(): String
 }
@@ -161,8 +188,18 @@ interface MethodContext : ItContext {
  * - Type access
  * - Containing class access
  * - Field modifier checks
+ * - Property-name access shared with [MethodContext]
  */
 interface FieldContext : ItContext {
+    /**
+     * Returns the model property name for this context.
+     *
+     * For a field this is its declared name. Together with
+     * [MethodContext.fieldName], which strips the accessor prefix, this lets a
+     * rule read the property name without branching on [ItContext.contextType].
+     */
+    fun fieldName(): String = name()
+
     fun type(): ScriptTypeContext
     fun jsonType(): ScriptTypeContext
     fun containingClass(): ScriptPsiClassContext?
@@ -295,13 +332,18 @@ open class ScriptPsiClassContext(context: RuleContext) : ScriptItContext(context
 
     override fun isEnum(): Boolean = readSync { psiClass().isEnum }
 
-    override fun isPrimitive(): Boolean = SpecialTypeHandler.isPrimitive(name())
+    /** Always `false` — see [ClassContext.isPrimitive]. */
+    override fun isPrimitive(): Boolean = false
 
-    override fun isPrimitiveWrapper(): Boolean = SpecialTypeHandler.isPrimitiveWrapper(name())
+    // NOTE: must compare the *qualified* name. These tables are keyed by FQN, while
+    // `name()` here is the simple name (inherited from ScriptItContext) — using it made
+    // both predicates unconditionally false for real JDK types such as java.lang.Integer,
+    // a bug the (negative-only) tests never caught.
+    override fun isPrimitiveWrapper(): Boolean = SpecialTypeHandler.isPrimitiveWrapper(qualifiedName())
 
     override fun isNormalType(): Boolean {
-        val n = name()
-        return isPrimitive() || isPrimitiveWrapper() || n == "java.lang.String" || n == "java.lang.Object"
+        val qn = qualifiedName() ?: return false
+        return isPrimitiveWrapper() || qn == "java.lang.String" || qn == "java.lang.Object"
     }
 
     override fun qualifiedName(): String? = readSync { psiClass().qualifiedName }
@@ -457,14 +499,7 @@ open class ScriptPsiMethodContext(context: RuleContext) : ScriptItContext(contex
 
     override fun isNative(): Boolean = readSync { psiMethod().hasModifierProperty(com.intellij.psi.PsiModifier.NATIVE) }
 
-    override fun fieldName(): String {
-        val n = name()
-        return when {
-            n.startsWith("get") && n.length > 3 -> n.substring(3, 4).lowercase() + n.substring(4)
-            n.startsWith("is") && n.length > 2 -> n.substring(2, 3).lowercase() + n.substring(3)
-            else -> n
-        }
-    }
+    override fun fieldName(): String = BeanPropertyNames.fromAccessor(name())
 
     override fun canonicalText(): String {
         val cls = readSync { psiMethod().containingClass?.qualifiedName } ?: ""
@@ -729,34 +764,38 @@ class ScriptTypeContext(private val context: RuleContext, private val resolvedTy
         return resolvedType is ResolvedType.ArrayType
     }
 
+    /**
+     * True only for a **primitive keyword** (`int`, `boolean`, …) — not for its boxed
+     * wrapper. [isPrimitive] and [isPrimitiveWrapper] are mutually exclusive: `int` is
+     * primitive, `java.lang.Integer` is a wrapper.
+     *
+     * Read from [ResolvedType.PrimitiveType.boxed], which
+     * [SpecialTypeHandler.resolveSpecialType] and `TypeResolver.resolveFromCanonicalText`
+     * set when the declaration was a wrapper class.
+     */
     fun isPrimitive(): Boolean {
-        return resolvedType is ResolvedType.PrimitiveType
+        val type = resolvedType
+        return type is ResolvedType.PrimitiveType && !type.boxed
     }
 
+    /**
+     * True for a boxed wrapper (`java.lang.Integer`, …) — the counterpart of [isPrimitive].
+     */
     fun isPrimitiveWrapper(): Boolean {
-        return when (resolvedType) {
-            is ResolvedType.ClassType -> {
-                val name = name()
-                name == "java.lang.Integer" ||
-                        name == "java.lang.Long" ||
-                        name == "java.lang.Float" ||
-                        name == "java.lang.Double" ||
-                        name == "java.lang.Boolean" ||
-                        name == "java.lang.Byte" ||
-                        name == "java.lang.Short" ||
-                        name == "java.lang.Character"
-            }
-
-            else -> false
-        }
+        val type = resolvedType
+        return type is ResolvedType.PrimitiveType && type.boxed
     }
 
+    /**
+     * Whether this type is a scalar leaf: any primitive or wrapper, `java.lang.String`
+     * or `java.lang.Object`.
+     */
     fun isNormalType(): Boolean {
         return when (resolvedType) {
             is ResolvedType.PrimitiveType -> true
             is ResolvedType.ClassType -> {
                 val name = name()
-                isPrimitiveWrapper() || name == "java.lang.String" || name == "java.lang.Object"
+                name == "java.lang.String" || name == "java.lang.Object"
             }
 
             else -> false

@@ -11,7 +11,11 @@ import com.itangcent.easyapi.core.internal.threading.read
 import com.itangcent.easyapi.core.export.ClassExporter
 import com.itangcent.easyapi.core.export.EndpointBuilder
 import com.itangcent.easyapi.core.export.*
+import com.itangcent.easyapi.core.export.aspect.ApiParseAspects
+import com.itangcent.easyapi.core.export.aspect.EndpointParseContext
+import com.itangcent.easyapi.core.export.aspect.MethodParseContext
 import com.itangcent.easyapi.core.logging.IdeaLog
+import com.itangcent.easyapi.core.psi.JsonOption
 import com.itangcent.easyapi.core.psi.PsiClassHelper
 import com.itangcent.easyapi.core.psi.helper.DocMetadataResolver
 import com.itangcent.easyapi.core.psi.helper.UnifiedAnnotationHelper
@@ -68,6 +72,7 @@ class SpringMvcClassExporter(
     private val bindingResolver = SpringParameterBindingResolver(annotationHelper, engine)
     private val metadataResolver get() = DocMetadataResolver.getInstance(project)
     private val endpointBuilder = EndpointBuilder.getInstance(project)
+    private val parseAspects get() = ApiParseAspects.getInstance(project)
 
     override suspend fun export(psiClass: PsiClass): List<ApiEndpoint> {
         if (!controllerRecognizer.isController(psiClass)) return emptyList()
@@ -78,21 +83,17 @@ class SpringMvcClassExporter(
         }
         LOG.info("before parse class:$className")
 
-        engine.evaluate(RuleKeys.API_CLASS_PARSE_BEFORE, psiClass)
-
-        val resolvedType = ResolvedType.ClassType(psiClass, emptyList())
-        val resolvedMethods = read { resolvedType.suitableMethods() }
-        val endpoints = ArrayList<ApiEndpoint>()
-        try {
+        return parseAspects.aroundClass(frameworkName, psiClass) {
+            val resolvedType = ResolvedType.ClassType(psiClass, emptyList())
+            val resolvedMethods = read { resolvedType.suitableMethods() }
+            val endpoints = ArrayList<ApiEndpoint>()
             for (resolvedMethod in resolvedMethods) {
                 if (metadataResolver.isIgnored(resolvedMethod.psiMethod)) continue
                 endpoints.addAll(exportMethod(psiClass, resolvedMethod))
             }
-        } finally {
-            engine.evaluate(RuleKeys.API_CLASS_PARSE_AFTER, psiClass)
+            LOG.info("after parse class:$className")
+            endpoints
         }
-        LOG.info("after parse class:$className")
-        return endpoints
     }
 
     private suspend fun exportMethod(
@@ -105,15 +106,11 @@ class SpringMvcClassExporter(
         }
         LOG.info("before parse method:$methodKey")
 
-        withContext(IdeDispatchers.Background) {
-            engine.evaluate(RuleKeys.API_METHOD_PARSE_BEFORE, resolvedMethod)
-        }
-
-        try {
+        return parseAspects.aroundMethod(MethodParseContext(resolvedMethod, frameworkName)) {
             val mappings = read { mappingResolver.resolve(resolvedMethod) }
             if (mappings.isEmpty()) {
                 LOG.info("after parse method:$methodKey")
-                return emptyList()
+                return@aroundMethod emptyList()
             }
 
             val endpoints: List<ApiEndpoint>
@@ -126,8 +123,8 @@ class SpringMvcClassExporter(
                 val folder = methodFolderName.takeIf { it.isNotBlank() } ?: classFolder.name
 
                 val resolvedBindings = resolveParameterBindings(resolvedMethod)
-                val params = buildParameters(resolvedBindings)
-                val paramHeaders = extractParamHeaders(resolvedBindings)
+                val params = buildParameters(resolvedBindings, resolvedMethod)
+                val paramHeaders = extractParamHeaders(resolvedBindings, resolvedMethod)
                 val body = buildRequestBody(resolvedBindings)
                 val response = read { ReturnTypeUnwrapper.unwrap(method.returnType) }
                 val responseBody = buildResponseBody(resolvedMethod)
@@ -189,19 +186,11 @@ class SpringMvcClassExporter(
                 }
             }
 
-            withContext(IdeDispatchers.Background) {
-                for (endpoint in endpoints) {
-                    engine.evaluate(RuleKeys.EXPORT_AFTER, resolvedMethod) { ctx ->
-                        ctx.setExt("api", endpoint)
-                    }
-                }
+            for (endpoint in endpoints) {
+                parseAspects.afterEndpoint(EndpointParseContext(endpoint, frameworkName, resolvedMethod))
             }
 
-            return endpoints
-        } finally {
-            withContext(IdeDispatchers.Background) {
-                engine.evaluate(RuleKeys.API_METHOD_PARSE_AFTER, resolvedMethod)
-            }
+            endpoints
         }
     }
 
@@ -249,7 +238,9 @@ class SpringMvcClassExporter(
      */
     private data class ResolvedParamBinding(
         val param: ResolvedParam,
-        val binding: ParameterBinding
+        val binding: ParameterBinding,
+        /** Index in [ResolvedMethod.params], used to look annotations up the super-method chain. */
+        val index: Int
     )
 
     /**
@@ -265,15 +256,16 @@ class SpringMvcClassExporter(
         return resolvedMethod.params.mapIndexedNotNull { index, param ->
             val binding = bindingResolver.resolve(param.psiParameter, resolvedMethod, index) ?: ParameterBinding.Query
             if (binding == ParameterBinding.Ignored) return@mapIndexedNotNull null
-            ResolvedParamBinding(param, binding)
+            ResolvedParamBinding(param, binding, index)
         }
     }
 
     private suspend fun buildParameters(
-        bindings: List<ResolvedParamBinding>
+        bindings: List<ResolvedParamBinding>,
+        resolvedMethod: ResolvedMethod
     ): List<ApiParameter> {
         val result = ArrayList<ApiParameter>()
-        for ((param, binding) in bindings) {
+        for ((param, binding, index) in bindings) {
             if (binding == ParameterBinding.Body) continue
 
             val p = param.psiParameter
@@ -285,9 +277,7 @@ class SpringMvcClassExporter(
                 continue
             }
 
-            engine.evaluate(RuleKeys.API_PARAM_PARSE_BEFORE, p)
-
-            try {
+            parseAspects.aroundParam(frameworkName, p) {
                 val resolvedParamType = param.type
 
                 if (binding == ParameterBinding.Form) {
@@ -295,20 +285,18 @@ class SpringMvcClassExporter(
                     if (expandedParams.isNotEmpty()) {
                         result.addAll(expandedParams)
                     } else {
-                        result.add(buildSingleParameter(p, paramName, binding))
+                        result.add(buildSingleParameter(p, paramName, binding, resolvedMethod, index))
                     }
                 } else if (binding == ParameterBinding.Query) {
                     val expandedParams = expandQueryParameter(resolvedParamType)
                     if (expandedParams.isNotEmpty()) {
                         result.addAll(expandedParams)
                     } else {
-                        result.add(buildSingleParameter(p, paramName, binding))
+                        result.add(buildSingleParameter(p, paramName, binding, resolvedMethod, index))
                     }
                 } else {
-                    result.add(buildSingleParameter(p, paramName, binding))
+                    result.add(buildSingleParameter(p, paramName, binding, resolvedMethod, index))
                 }
-            } finally {
-                engine.evaluate(RuleKeys.API_PARAM_PARSE_AFTER, p)
             }
             LOG.info("after parse param:$paramName")
         }
@@ -318,10 +306,20 @@ class SpringMvcClassExporter(
     private suspend fun buildSingleParameter(
         p: PsiParameter,
         paramName: String,
-        binding: ParameterBinding
+        binding: ParameterBinding,
+        resolvedMethod: ResolvedMethod,
+        index: Int
     ): ApiParameter {
-        val name = metadataResolver.resolveParamName(p, paramName)
-        val required = metadataResolver.isParamRequired(p)
+        // `param.name` wins when configured; otherwise the name Spring binds by:
+        // the annotation's `value`/`name`, then the parameter name.
+        val name = metadataResolver.resolveParamName(
+            p,
+            SpringParamName.resolve(p, binding, resolvedMethod, index) ?: paramName
+        )
+        // `param.required` wins when configured; otherwise fall back to the value
+        // declared on the Spring annotation, then to the Spring default.
+        val required = metadataResolver.resolveParamRequired(p)
+            ?: SpringParamRequired.resolve(p, binding, resolvedMethod, index)
         val rawType = metadataResolver.resolveParamType(p, p.type.canonicalText)
         val type = ParameterType.fromTypeName(rawType)
         val doc = metadataResolver.resolveParamDoc(p)
@@ -371,7 +369,12 @@ class SpringMvcClassExporter(
         if (isCollectionType(classType.psiClass)) return emptyList()
 
         val helper = PsiClassHelper.getInstance(project)
-        val objectModel = helper.buildObjectModel(resolvedParamType) ?: return emptyList()
+        // Spring's data binder fills this object from request parameters through writable
+        // properties only, so read-only ones (e.g. a computed getter) are not parameters.
+        val objectModel = helper.buildObjectModel(
+            resolvedParamType,
+            JsonOption.ALL or JsonOption.WRITABLE_ONLY
+        ) ?: return emptyList()
 
         val objectData = objectModel.asObject() ?: return emptyList()
         val result = ArrayList<ApiParameter>()
@@ -409,12 +412,16 @@ class SpringMvcClassExporter(
         }
     }
 
+    /**
+     * Whether a single field model denotes a file upload.
+     *
+     * Delegates to [SpecialTypeHandler.mentionsFileType] — the canonical file-type list. The
+     * previous substring check (`contains("Part", ignoreCase = true)`) also matched unrelated
+     * names such as `Department`, and duplicated the file-type list already centralised there.
+     */
     private fun isFileType(model: ObjectModel): Boolean {
         val single = model.asSingle() ?: return false
-        return single.type == "file" ||
-                single.type == "__file__" ||
-                single.type.contains("MultipartFile", ignoreCase = true) ||
-                single.type.contains("Part", ignoreCase = true)
+        return SpecialTypeHandler.mentionsFileType(single.type)
     }
 
     private fun isFileArrayType(model: ObjectModel): Boolean {
@@ -423,12 +430,20 @@ class SpringMvcClassExporter(
     }
 
 
-    private suspend fun extractParamHeaders(bindings: List<ResolvedParamBinding>): List<ApiHeader> {
+    private suspend fun extractParamHeaders(
+        bindings: List<ResolvedParamBinding>,
+        resolvedMethod: ResolvedMethod
+    ): List<ApiHeader> {
         val headers = ArrayList<ApiHeader>()
-        for ((param, binding) in bindings) {
+        for ((param, binding, index) in bindings) {
             if (binding != ParameterBinding.Header) continue
             val p = param.psiParameter
-            val name = metadataResolver.resolveParamName(p, param.name)
+            // `param.name` wins when configured; otherwise the header name declared
+            // on @RequestHeader, then the parameter name.
+            val name = metadataResolver.resolveParamName(
+                p,
+                SpringParamName.resolve(p, binding, resolvedMethod, index) ?: param.name
+            )
             val defaultValue = metadataResolver.resolveParamDefaultValue(p)
             val example = metadataResolver.resolveParamDemo(p)
             headers.add(
@@ -439,27 +454,11 @@ class SpringMvcClassExporter(
                     // the Spring default (@RequestHeader is required unless declared
                     // otherwise).
                     required = metadataResolver.resolveParamRequired(p)
-                        ?: isRequestHeaderRequiredByDefault(p)
+                        ?: SpringParamRequired.resolve(p, binding, resolvedMethod, index)
                 )
             )
         }
         return headers
-    }
-
-    /**
-     * Spring default for `@RequestHeader`: the header is required unless
-     * `required = false` is declared explicitly. Only consulted when no
-     * `param.required` rule is configured.
-     */
-    private suspend fun isRequestHeaderRequiredByDefault(parameter: PsiParameter): Boolean {
-        if (!annotationHelper.hasAnn(parameter, SpringMvcConstants.Annotations.REQUEST_HEADER)) {
-            return false
-        }
-        return annotationHelper.findAttrAsString(
-            parameter,
-            SpringMvcConstants.Annotations.REQUEST_HEADER,
-            "required"
-        ) != "false"
     }
 
     /**
@@ -488,11 +487,8 @@ class SpringMvcClassExporter(
             if (binding != ParameterBinding.Body) continue
 
             val psiParameter = param.psiParameter
-            engine.evaluate(RuleKeys.API_PARAM_PARSE_BEFORE, psiParameter)
-            try {
-                return endpointBuilder.expandBodyParam(param.type)
-            } finally {
-                engine.evaluate(RuleKeys.API_PARAM_PARSE_AFTER, psiParameter)
+            return parseAspects.aroundParam(frameworkName, psiParameter) {
+                endpointBuilder.expandBodyParam(param.type)
             }
         }
         return null

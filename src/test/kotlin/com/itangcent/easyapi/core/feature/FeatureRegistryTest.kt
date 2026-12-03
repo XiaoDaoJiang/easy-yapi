@@ -31,6 +31,24 @@ class FeatureRegistryTest : EasyApiLightCodeInsightFixtureTestCase() {
         )
     }
 
+    fun testSearchEverywhereFeatureIsDeclaredWithoutDependencies() {
+        val contribution = CoreFeatureContributor().contribution()
+        val descriptor = contribution.descriptors.single { it.id == CoreFeatureIds.SEARCH_EVERYWHERE }
+
+        assertEquals("Search Everywhere", descriptor.displayName)
+        assertTrue("Search Everywhere should be enabled by default", descriptor.defaultEnabled)
+        assertEquals(CoreFeatureContributor.CORE_GROUP, descriptor.group)
+        assertTrue(
+            "Search Everywhere only reads the retained index, which survives API scanning being off, " +
+                "so it must not depend on API scanning",
+            descriptor.dependencyIds.isEmpty()
+        )
+        assertEquals(
+            DirectBooleanSetting.SEARCH_EVERYWHERE_ENABLED,
+            (descriptor.stateBridge as DirectBooleanStateBridge).setting
+        )
+    }
+
     fun testDiscoveredLegacyDescriptorsPreserveProductionMetadata() {
         val snapshot = FeatureRegistry.getInstance(project).snapshot()
 

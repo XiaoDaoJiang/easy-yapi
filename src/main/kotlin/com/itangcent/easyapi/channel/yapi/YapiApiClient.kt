@@ -9,6 +9,11 @@ import com.itangcent.easyapi.channel.yapi.model.YapiResponse
 /**
  * Interface for interacting with a YAPI server scoped to a single project token.
  * All methods return [YapiResponse] — callers never need to handle exceptions directly.
+ *
+ * Error messages on a failed [YapiResponse] carry the underlying reason (typically the
+ * server's own `errmsg`, e.g. an expired or invalid token) so it can reach the user.
+ * Callers that wrap another call's result must propagate its error message rather than
+ * substituting a generic one.
  */
 interface YapiApiClient {
 
@@ -59,6 +64,14 @@ interface YapiApiClient {
      */
     suspend fun findExistingApiData(catId: String, path: String, method: String): JsonObject?
 
+    /**
+     * Lists every API of the project with the folder it is in, in one request. YApi matches a save by path
+     * and method across the whole project, so this tells where an API missing from the target folder will
+     * be taken from. An answer that lists no folder is a failure, not an empty project: an export asks only
+     * after it has found or created its target folder.
+     */
+    suspend fun listProjectApis(): YapiResponse<List<ProjectApiInfo>>
+
     // endregion
 
     // region API upload
@@ -66,8 +79,11 @@ interface YapiApiClient {
     /**
      * Uploads an API document to YAPI.
      * Checks for an existing API with the same path+method and updates it in-place if found.
+     *
+     * @return success carrying the saved API's id (see [ApiUploadResult]), or failure with an
+     *         error message
      */
-    suspend fun uploadApi(doc: YapiApiDoc, catId: String): YapiResponse<Unit>
+    suspend fun uploadApi(doc: YapiApiDoc, catId: String): YapiResponse<ApiUploadResult>
 
     /**
      * Uploads an API document to YAPI with update confirmation support.
@@ -78,13 +94,14 @@ interface YapiApiClient {
      * @param doc The API document to upload
      * @param catId The category ID to upload to
      * @param updateConfirmation Determines whether to proceed with upload when API exists
-     * @return Success with Unit, or failure with error message
+     * @return success carrying the saved API's id (see [ApiUploadResult]) — with a null id when the
+     *         upload was skipped or the server revealed none — or failure with an error message
      */
     suspend fun uploadApi(
         doc: YapiApiDoc,
         catId: String,
         updateConfirmation: UpdateConfirmation
-    ): YapiResponse<Unit>
+    ): YapiResponse<ApiUploadResult>
 
     // endregion
 }
@@ -102,3 +119,18 @@ data class ExistingApiInfo(
     val id: String,
     val title: String?
 )
+
+/** An API as [YapiApiClient.listProjectApis] lists it; [catName] is the name of its folder. */
+data class ProjectApiInfo(val id: String, val path: String, val method: String, val catId: String, val catName: String?)
+
+/**
+ * Outcome of an API upload.
+ *
+ * The id exists so a success notification can deep-link to the API that was just written. It is
+ * **not** a success signal: the save response only echoes `data._id` on some YAPI forks, and an
+ * in-place update may omit the body entirely, so a null [apiId] means "saved, id unknown" — never
+ * "failed". Callers that only care whether the upload succeeded read the enclosing [YapiResponse].
+ *
+ * @property apiId The saved API's `_id`, or null when the server did not reveal one
+ */
+data class ApiUploadResult(val apiId: String? = null)
