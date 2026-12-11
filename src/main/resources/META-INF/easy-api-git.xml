@@ -1,0 +1,14 @@
+<idea-plugin>
+    <actions>
+        <action id="EasyApi.AppendGitCommitsToSyncList"
+                class="com.itangcent.easyapi.core.ide.action.AppendGitCommitsToSyncListAction"
+                text="Preview Selected Commits for API Sync List...">
+            <add-to-group group-id="Vcs.Log.ContextMenu" anchor="last"/>
+        </action>
+        <action id="EasyApi.CompareGitRevisionsForSyncList"
+                class="com.itangcent.easyapi.core.ide.action.CompareGitRevisionsForSyncListAction"
+                text="Compare Two Revisions for API Sync List...">
+            <add-to-group group-id="Vcs.Log.ContextMenu" anchor="last"/>
+        </action>
+    </actions>
+</idea-plugin>

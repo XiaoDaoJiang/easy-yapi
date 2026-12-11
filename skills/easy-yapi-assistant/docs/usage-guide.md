@@ -87,6 +87,12 @@ Recommended workflow: use **EasyYapi → Sync APIs → Append Local Changes to S
 
 ---
 
+## Append APIs from Git History
+
+In the **Git Log**, right-click one or more commits and choose **Preview Selected Commits for API Sync List...**. This combines changes from each selected commit relative to its first parent. To see the net change between two revisions in one repository, select both and choose **Compare Two Revisions for API Sync List...**, then pick the comparison direction.
+
+The preview shows Java selectors that resolve to current workspace APIs and the reasons other changes were skipped. Review the selection and choose **Append to Sync List** to add missing entries to `.easyapi/sync/sync-apis.txt`. Cancel closes the preview without writing. If the workspace changes, reopen the preview. Run **Sync Listed APIs...** separately when ready to export.
+
 ## Sync Listed APIs
 
 Create the UTF-8 file `<project>/.easyapi/sync/sync-apis.txt` and list one Controller API method per line:

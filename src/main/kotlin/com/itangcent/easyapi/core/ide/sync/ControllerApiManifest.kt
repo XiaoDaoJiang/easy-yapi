@@ -68,7 +68,12 @@ internal object ControllerApiManifest {
         return ManifestParseResult(selectors, errors)
     }
 
-    fun append(path: Path, candidates: Collection<ChangedApiCandidate>): ManifestAppendResult {
+    @Synchronized
+    fun append(
+        path: Path,
+        candidates: Collection<ChangedApiCandidate>,
+        beforeWrite: () -> Unit = {}
+    ): ManifestAppendResult {
         if (candidates.isEmpty()) return ManifestAppendResult()
 
         val missingTarget = !Files.exists(path, NOFOLLOW_LINKS)
@@ -84,6 +89,7 @@ internal object ControllerApiManifest {
         if (missing.isEmpty()) return ManifestAppendResult()
 
         val lines = missing.map(::format)
+        beforeWrite()
         if (missingTarget) path.parent?.let(Files::createDirectories)
         val separator = if (existingContent.isEmpty() || existingContent.endsWith('\n')) "" else "\n"
         Files.writeString(path, separator + lines.joinToString("\n", postfix = "\n"), UTF_8, CREATE, APPEND)
@@ -101,7 +107,7 @@ internal object ControllerApiManifest {
         return incoming.filterNot { candidate -> existing.any { it.covers(candidate) } }
     }
 
-    private fun format(selector: ControllerApiSelector): String = when (selector) {
+    internal fun format(selector: ControllerApiSelector): String = when (selector) {
         is ControllerSelector -> "${selector.className}#*"
         is ControllerMethodSelector -> "${selector.className}#${selector.methodName}" +
             "(${selector.parameterTypeNames.orEmpty().joinToString(",")})"

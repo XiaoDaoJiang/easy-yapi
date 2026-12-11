@@ -13,11 +13,12 @@ import com.itangcent.easyapi.core.internal.threading.read
 import com.itangcent.easyapi.core.logging.console
 import com.itangcent.easyapi.core.psi.type.areMethodsRelated
 
-internal data class ListedApiResolutionError(val message: String)
+internal data class ListedApiResolutionError(val message: String, val selector: ControllerApiSelector? = null)
 
 internal data class ListedApiResolution(
     val endpoints: List<ApiEndpoint>,
-    val errors: List<ListedApiResolutionError>
+    val errors: List<ListedApiResolutionError>,
+    val matchedSelectors: Set<ControllerApiSelector> = emptySet()
 )
 
 internal class ListedApiEndpointResolver(private val project: Project) {
@@ -41,10 +42,12 @@ internal class ListedApiEndpointResolver(private val project: Project) {
         val controllersByClass = resolvedControllers.associateBy { it.psiClass }
         val endpoints = mutableListOf<ApiEndpoint>()
         val matchedMethods = mutableSetOf<PsiMethod>()
+        val matchedSelectors = mutableSetOf<ControllerApiSelector>()
 
         for (endpoint in scanned) {
             val controller = endpoint.sourceClass?.let(controllersByClass::get) ?: continue
-            if (controller.allMethods) {
+            if (controller.wildcard != null) {
+                matchedSelectors += controller.wildcard
                 endpoints += endpoint
                 continue
             }
@@ -54,6 +57,7 @@ internal class ListedApiEndpointResolver(private val project: Project) {
                 if (areMethodsRelated(sourceMethod, resolved.method)) {
                     endpoints += endpoint
                     matchedMethods += resolved.method
+                    matchedSelectors += resolved.selector
                     break
                 }
             }
@@ -74,7 +78,7 @@ internal class ListedApiEndpointResolver(private val project: Project) {
             "Listed API resolution: controllers=${resolvedControllers.size}, " +
                 "skipped=${errors.size}, endpoints=${endpoints.size}"
         )
-        return ListedApiResolution(endpoints, errors)
+        return ListedApiResolution(endpoints, errors, matchedSelectors)
     }
 
     private suspend fun resolveControllers(
@@ -98,14 +102,14 @@ internal class ListedApiEndpointResolver(private val project: Project) {
                     group.forEach { errors += error(it, "class '$className' is not an API controller") }
                     return@read null
                 }
-                if (group.any { it is ControllerSelector }) {
-                    return@read ResolvedController(psiClass, allMethods = true, emptyList())
+                group.filterIsInstance<ControllerSelector>().firstOrNull()?.let { wildcard ->
+                    return@read ResolvedController(psiClass, wildcard, emptyList())
                 }
 
                 val methods = group
                     .filterIsInstance<ControllerMethodSelector>()
                     .mapNotNull { resolveMethod(psiClass, it, errors) }
-                if (methods.isEmpty()) null else ResolvedController(psiClass, allMethods = false, methods)
+                if (methods.isEmpty()) null else ResolvedController(psiClass, wildcard = null, methods)
             }
             if (resolved != null) resolvedControllers += resolved
         }
@@ -144,11 +148,11 @@ internal class ListedApiEndpointResolver(private val project: Project) {
     }
 
     private fun error(selector: ControllerApiSelector, message: String) =
-        ListedApiResolutionError("line ${selector.lineNumber}: $message")
+        ListedApiResolutionError("line ${selector.lineNumber}: $message", selector)
 
     private data class ResolvedController(
         val psiClass: PsiClass,
-        val allMethods: Boolean,
+        val wildcard: ControllerSelector?,
         val methods: List<ResolvedMethod>
     )
 

@@ -58,7 +58,7 @@ class AppendLocalChangesToSyncListActionTest : EasyApiLightCodeInsightFixtureTes
         assertEquals(
             "Manifest should not be loaded as a top-level EasyApi rule file",
             Path.of("project", ".easyapi", "sync", "sync-apis.txt"),
-            action.manifestPath("project")
+            manifestPath("project")
         )
     }
 
@@ -82,7 +82,7 @@ class AppendLocalChangesToSyncListActionTest : EasyApiLightCodeInsightFixtureTes
             assertTrue("The selector was written to disk", result.written)
             Files.setLastModifiedTime(path, FileTime.fromMillis(oldTime + 2_000))
 
-            runBlocking { action.refreshManifest(path) }
+            runBlocking { refreshManifest(path) }
 
             assertEquals("The open document shows the written selector", "example.UserController#*\n", readSync { document.text })
         } finally {

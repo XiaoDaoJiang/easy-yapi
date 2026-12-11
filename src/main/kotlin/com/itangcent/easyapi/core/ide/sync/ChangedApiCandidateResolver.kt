@@ -142,13 +142,13 @@ internal class ChangedApiCandidateResolver(private val project: Project) {
     }
 
     /** @requires ReadAction context */
-    private fun sourceDiffs(
+    internal fun sourceDiffs(
         before: String,
         current: String,
         oldFile: PsiFile,
-        currentFile: PsiFile
+        currentFile: PsiFile,
+        indicator: com.intellij.openapi.progress.ProgressIndicator = EmptyProgressIndicator()
     ): List<SourceDiff> {
-        val indicator = EmptyProgressIndicator()
         return ComparisonManager.getInstance()
             .compareLines(before, current, ComparisonPolicy.DEFAULT, indicator)
             .flatMap { lineFragment ->
@@ -187,7 +187,7 @@ internal class ChangedApiCandidateResolver(private val project: Project) {
 
     private fun String.lineNumber(offset: Int): Int = take(offset).count { it == '\n' } + 1
 
-    private fun classHeaderIntersects(psiClass: PsiClass, ranges: List<TextRange>): Boolean =
+    internal fun classHeaderIntersects(psiClass: PsiClass, ranges: List<TextRange>): Boolean =
         listOfNotNull(
             psiClass.docComment,
             psiClass.modifierList,
@@ -202,7 +202,7 @@ internal class ChangedApiCandidateResolver(private val project: Project) {
     private fun com.intellij.diff.fragments.DiffFragment.toRange2(baseOffset: Int): TextRange? =
         if (startOffset2 == endOffset2) null else TextRange(baseOffset + startOffset2, baseOffset + endOffset2)
 
-    private data class SourceDiff(
+    internal data class SourceDiff(
         val beforeRange: TextRange?,
         val currentRange: TextRange?
     )
