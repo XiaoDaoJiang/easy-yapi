@@ -81,26 +81,23 @@ class AppendLocalChangesToSyncListAction : AnAction(), IdeaLog {
         }
     }
 
-    /** @requires Background context with no read action held */
-    internal suspend fun refreshManifest(path: Path): Boolean {
-        val fileSystem = LocalFileSystem.getInstance()
-        val file = fileSystem.refreshAndFindFileByNioFile(path) ?: return false
-        // The file watcher may not have reported the disk write yet.
-        VfsUtil.markDirty(false, false, file)
-        return withTimeoutOrNull(ExternalChangeSync.SYNC_TIMEOUT) {
-            suspendCancellableCoroutine { continuation ->
-                fileSystem.refreshFiles(listOf(file), true, false) { continuation.resume(true) }
-            }
-        } ?: false
-    }
-
-    internal fun manifestPath(basePath: String): Path =
-        Path.of(basePath, MANIFEST_DIRECTORY, MANIFEST_SUBDIRECTORY, MANIFEST_FILE)
-
     private companion object {
         const val TITLE = "Append Local Changes to Sync List"
-        const val MANIFEST_DIRECTORY = ".easyapi"
-        const val MANIFEST_SUBDIRECTORY = "sync"
-        const val MANIFEST_FILE = "sync-apis.txt"
     }
 }
+
+/** @requires Background context with no read action held */
+internal suspend fun refreshManifest(path: Path): Boolean {
+    val fileSystem = LocalFileSystem.getInstance()
+    val file = fileSystem.refreshAndFindFileByNioFile(path) ?: return false
+    // The file watcher may not have reported the disk write yet.
+    VfsUtil.markDirty(false, false, file)
+    return withTimeoutOrNull(ExternalChangeSync.SYNC_TIMEOUT) {
+        suspendCancellableCoroutine { continuation ->
+            fileSystem.refreshFiles(listOf(file), true, false) { continuation.resume(true) }
+        }
+    } ?: false
+}
+
+internal fun manifestPath(basePath: String): Path =
+    Path.of(basePath, ".easyapi", "sync", "sync-apis.txt")

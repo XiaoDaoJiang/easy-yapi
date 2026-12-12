@@ -40,6 +40,7 @@ dependencies {
     intellijPlatform {
         intellijIdeaCommunity("2025.2.1")
         bundledPlugins(
+            "Git4Idea",
             "com.intellij.java",
             "org.jetbrains.idea.maven",
             "org.jetbrains.plugins.gradle",
