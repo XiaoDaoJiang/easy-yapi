@@ -2,6 +2,7 @@ package com.itangcent.easyapi.core.ide.dialog
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.util.text.StringUtil
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.SearchTextField
 import com.intellij.ui.treeStructure.treetable.TreeTable
@@ -26,29 +27,37 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTable
+import javax.swing.JTextArea
+import javax.swing.JToggleButton
 import javax.swing.JTree
 import javax.swing.SwingConstants
+import javax.swing.UIManager
 import javax.swing.event.DocumentEvent
 import javax.swing.table.TableCellRenderer
 import javax.swing.tree.DefaultMutableTreeNode
 import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 
+/** Git source of the preview, including full repository and revision details for the scope tooltip. */
+internal data class SyncSelectionContext(val scope: String, val warnings: List<String>, val scopeDetails: String = scope)
+
 /** @requires EDT */
 internal fun chooseSyncSelectors(
     project: Project,
     choices: List<SyncControllerChoice>,
-    existing: List<ControllerApiSelector>
+    existing: List<ControllerApiSelector>,
+    context: SyncSelectionContext? = null
 ): List<ControllerMethodSelector>? {
     val model = SyncEndpointTreeModel(choices, existing)
-    val dialog = SyncEndpointSelectionDialog(project, model)
+    val dialog = SyncEndpointSelectionDialog(project, model, context)
     return if (dialog.showAndGet()) model.selectedSelectors() else null
 }
 
 /** @requires EDT */
 internal class SyncEndpointSelectionDialog(
     project: Project,
-    private val selection: SyncEndpointTreeModel
+    private val selection: SyncEndpointTreeModel,
+    private val context: SyncSelectionContext? = null
 ) : DialogWrapper(project) {
     internal val search = SearchTextField(false).apply {
         textEditor.emptyText.text = "Search controller, method, name, HTTP method, or path"
@@ -76,8 +85,33 @@ internal class SyncEndpointSelectionDialog(
         if (selection.getChildCount(selection.root) == 1) tree.expandRow(0)
     }
 
+    internal val previewPanel = JPanel(BorderLayout(0, 6)).apply {
+        val toolbar = JPanel(BorderLayout(8, 4)).apply {
+            if (context != null) add(JPanel(BorderLayout(8, 0)).apply {
+                add(JLabel(context.scope).apply {
+                    toolTipText = context.scopeDetails.lineSequence()
+                        .joinToString("<br>", "<html>", "</html>") { StringUtil.escapeXmlEntities(it) }
+                }, BorderLayout.CENTER)
+                add(JLabel("Endpoints from current workspace"), BorderLayout.EAST)
+            }, BorderLayout.NORTH)
+            add(search, BorderLayout.CENTER)
+            add(JPanel(FlowLayout(FlowLayout.TRAILING, 4, 0)).apply {
+                add(selectAll)
+                add(deselectAll)
+            }, BorderLayout.EAST)
+        }
+        add(toolbar, BorderLayout.NORTH)
+        add(JScrollPane(table).apply { preferredSize = Dimension(900, 400) }, BorderLayout.CENTER)
+        add(JPanel(BorderLayout(0, 4)).apply {
+            if (context != null && context.warnings.isNotEmpty()) {
+                add(skippedPanel(context.warnings), BorderLayout.CENTER)
+            }
+            add(count, BorderLayout.SOUTH)
+        }, BorderLayout.SOUTH)
+    }
+
     init {
-        title = "Add Selected APIs to Sync List"
+        title = if (context == null) "Add Selected APIs to Sync List" else "Git History to Sync List"
         setOKButtonText("Add to Sync List")
         init()
         selection.selectionChanged = ::refreshSelection
@@ -91,19 +125,25 @@ internal class SyncEndpointSelectionDialog(
         refreshSelection()
     }
 
-    override fun createCenterPanel(): JComponent = JPanel(BorderLayout(0, 6)).apply {
-        add(JPanel(BorderLayout(8, 0)).apply {
-            add(search, BorderLayout.CENTER)
-            add(JPanel(FlowLayout(FlowLayout.TRAILING, 4, 0)).apply {
-                add(selectAll)
-                add(deselectAll)
-            }, BorderLayout.EAST)
-        }, BorderLayout.NORTH)
-        add(JScrollPane(table).apply { preferredSize = Dimension(900, 400) }, BorderLayout.CENTER)
-        add(count, BorderLayout.SOUTH)
-    }
+    override fun createCenterPanel(): JComponent = previewPanel
 
     override fun getPreferredFocusedComponent(): JComponent = search.textEditor
+
+    private fun skippedPanel(warnings: List<String>): JPanel = JPanel(BorderLayout(0, 4)).apply {
+        val reasons = JTextArea(warnings.joinToString("\n"), warnings.size.coerceAtMost(4), 60).apply {
+            isEditable = false
+            lineWrap = true
+            wrapStyleWord = true
+            caretPosition = 0
+        }
+        val details = JScrollPane(reasons).apply { isVisible = false }
+        val toggle = JToggleButton("Skipped (${warnings.size})", UIManager.getIcon("Tree.collapsedIcon")).apply {
+            selectedIcon = UIManager.getIcon("Tree.expandedIcon")
+            addItemListener { details.isVisible = isSelected }
+        }
+        add(JPanel(FlowLayout(FlowLayout.LEADING, 0, 0)).apply { add(toggle) }, BorderLayout.NORTH)
+        add(details, BorderLayout.CENTER)
+    }
 
     private fun filterTree(query: String) {
         val normalized = query.trim().lowercase(Locale.ROOT)
@@ -134,7 +174,9 @@ internal class SyncEndpointSelectionDialog(
     private fun refreshSelection() {
         okAction.isEnabled = selection.hasSelection
         val hidden = selection.hiddenSelectionCount
-        count.text = if (hidden > 0) "${selection.selectedCount} selected ($hidden hidden)" else "${selection.selectedCount} selected"
+        val summary = if (context == null) "${selection.selectedCount} selected"
+            else "${selection.selectedCount} of ${selection.methodCount} methods selected"
+        count.text = if (hidden > 0) "$summary ($hidden hidden)" else summary
         selectAll.text = if (activeQuery.isNotEmpty()) "Select Matches" else "Select All Methods"
         deselectAll.text = if (activeQuery.isNotEmpty()) "Deselect Matches" else "Deselect All"
         selectAll.isEnabled = selection.hasVisibleMethods
@@ -170,6 +212,7 @@ internal class SyncEndpointTreeModel(
     private var visibleMethods = emptyList<ControllerMethodSelector>()
 
     var selectionChanged: () -> Unit = {}
+    val methodCount: Int get() = availableMethods.size
     val selectedCount: Int get() = selectedMethods.size
     val hasSelection: Boolean get() = selectedMethods.isNotEmpty()
     val hasVisibleMethods: Boolean get() = visibleMethods.isNotEmpty()

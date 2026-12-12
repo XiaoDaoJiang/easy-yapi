@@ -6,9 +6,66 @@ import com.itangcent.easyapi.core.ide.sync.SyncControllerChoice
 import com.itangcent.easyapi.core.ide.sync.SyncMethodChoice
 import com.itangcent.easyapi.testFramework.ApiFixtures.createEndpoint
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
+import java.awt.Component
+import java.awt.Container
 import javax.swing.JCheckBox
+import javax.swing.JLabel
+import javax.swing.JScrollPane
+import javax.swing.JTextArea
+import javax.swing.JToggleButton
+import javax.swing.SwingUtilities
 
 class SyncEndpointSelectionDialogTest : EasyApiLightCodeInsightFixtureTestCase() {
+    fun testGitPreviewShowsScopeAndCanInspectSkippedReasonsWithNoSelectableMethods() {
+        val warnings = listOf("example.Orders#removed(): missing declaration", "package-info.java: no changed Java declaration")
+        val context = SyncSelectionContext("a123456 → b234567", warnings, "/work/A&B @ a123456\n/work/<B> @ b234567")
+        val dialog = SyncEndpointSelectionDialog(project, SyncEndpointTreeModel(emptyList(), emptyList()), context)
+        try {
+            assertEquals("Git History to Sync List", dialog.title)
+            val components = dialog.previewPanel.descendants()
+            val labels = components.filterIsInstance<JLabel>().map { it.text }
+            val scopeLabel = components.filterIsInstance<JLabel>().single { it.text == context.scope }
+            assertEquals("<html>/work/A&amp;B @ a123456<br>/work/&lt;B&gt; @ b234567</html>", scopeLabel.toolTipText)
+            assertTrue("Endpoints from current workspace" in labels)
+            assertTrue("0 of 0 methods selected" in labels)
+            val toggle = components.filterIsInstance<JToggleButton>().single { it.text == "Skipped (2)" }
+            val reasons = components.filterIsInstance<JTextArea>().single { it.text == warnings.joinToString("\n") }
+            val details = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, reasons)
+            assertFalse(details.isVisible)
+            toggle.doClick()
+            assertTrue(details.isVisible)
+            assertFalse(dialog.isOKActionEnabled)
+            toggle.doClick()
+            assertFalse(details.isVisible)
+        } finally {
+            dialog.doCancelAction()
+        }
+    }
+
+    fun testGitPreviewCountsHiddenSelectionsAndOmitsEmptySkippedSection() {
+        val list = ControllerMethodSelector("example.Orders", "list", emptyList(), 1)
+        val refund = ControllerMethodSelector("example.Orders", "refund", emptyList(), 1)
+        val group = SyncControllerChoice(listOf(
+            SyncMethodChoice(list, listOf(createEndpoint(path = "/orders"))),
+            SyncMethodChoice(refund, listOf(createEndpoint(path = "/refund")))
+        ), list.className)
+        val dialog = SyncEndpointSelectionDialog(project, SyncEndpointTreeModel(listOf(group), emptyList()),
+            SyncSelectionContext("2 selected commits", emptyList()))
+        try {
+            dialog.search.text = "/refund"
+            val components = dialog.previewPanel.descendants()
+            assertTrue(components.filterIsInstance<JLabel>().any { it.text == "2 of 2 methods selected (1 hidden)" })
+            assertFalse(components.filterIsInstance<JToggleButton>().any { it.text.orEmpty().startsWith("Skipped") })
+            clickCheckbox(dialog.table, 0)
+            assertTrue(components.filterIsInstance<JLabel>().any { it.text == "1 of 2 methods selected (1 hidden)" })
+        } finally {
+            dialog.doCancelAction()
+        }
+    }
+
+    private fun Component.descendants(): List<Component> =
+        listOf(this) + (this as? Container)?.components.orEmpty().flatMap { it.descendants() }
+
     fun testCollapsingAControllerPreservesSelectionAndItsCheckboxWorksWhileCollapsed() {
         val list = ControllerMethodSelector("example.Orders", "list", emptyList(), 2)
         val find = ControllerMethodSelector("example.Refunds", "find", emptyList(), 2)
