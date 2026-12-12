@@ -20,11 +20,14 @@ class SyncSelectionPreviewTest : EasyApiLightCodeInsightFixtureTestCase() {
             package selected;
             import org.springframework.web.bind.annotation.GetMapping;
             import org.springframework.web.bind.annotation.RestController;
-            @RestController public class Orders extends ParentApi {
+            @RestController public class Orders extends MiddleApi {
                 @GetMapping({"/one", "/another"}) public int get(int id) { return id; }
                 @GetMapping("/other") public int get() { return 0; }
             }
-            class ParentApi { @GetMapping("/inherited") public int inherited() { return 0; } }
+            class MiddleApi extends ParentApi {
+                @Override @GetMapping("/inherited") public int inherited() { return 1; }
+            }
+            class ParentApi { @GetMapping("/shadowed") public int inherited() { return 0; } }
             class OrderDTO {}
         """.trimIndent()).virtualFile
         refunds = loadFile("selected/sub/Refunds.java", """
@@ -89,20 +92,22 @@ class SyncSelectionPreviewTest : EasyApiLightCodeInsightFixtureTestCase() {
         assertEquals(listOf("/nested"), ListedApiEndpointResolver(project).resolve(selectors).endpoints.map { it.path })
     }
 
-    fun testMultiRouteMethodRemainsOneChoiceAndInheritedEndpointRequiresWholeController() = runTest {
+    fun testMultiRouteAndInheritedMethodsAreIndividuallySelectableAndRoundTrip() = runTest {
         waitForClass("selected.Orders")
         val whole = ControllerSelector("selected.Orders", 1)
         val choice = resolveSyncChoices(project, listOf(whole), indicator).single()
-        assertEquals(whole, choice.whole)
         val get = choice.methods.single { it.selector?.parameterTypeNames == listOf("int") }
         assertEquals(setOf("/one", "/another"), get.endpoints.map { it.path }.toSet())
         val method = requireNotNull(get.selector)
         val listed = ListedApiEndpointResolver(project).resolve(listOf(method))
         assertEquals(get.endpoints.map { it.path }.toSet(), listed.endpoints.map { it.path }.toSet())
-        assertEquals(setOf("/inherited"), choice.methods.filter { it.selector == null }.flatMap { it.endpoints }.map { it.path }.toSet())
+        val inherited = choice.methods.single { it.selector?.methodName == "inherited" }
+        assertEquals(listOf("/inherited"), inherited.endpoints.map { it.path })
+        val listedInherited = ListedApiEndpointResolver(project).resolve(listOf(requireNotNull(inherited.selector)))
+        assertTrue(listedInherited.errors.isEmpty())
+        assertEquals(listOf("/inherited"), listedInherited.endpoints.map { it.path })
 
         val onlyMethod = resolveSyncChoices(project, listOf(method), indicator).single()
-        assertNull(onlyMethod.whole)
         assertEquals(listOf(get.selector), onlyMethod.methods.map { it.selector })
     }
 }

@@ -10,6 +10,19 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 class ControllerApiManifestTest {
+    @Test
+    fun `explicit method signatures round trip Unicode names and qualified generic member types`() {
+        val selector = ControllerMethodSelector(
+            "example.订单Controller", "查询",
+            listOf("example.Outer<java.lang.String>.Inner<java.lang.Integer>", "example.订单[]"), 1
+        )
+
+        val parsed = ControllerApiManifest.parse(ControllerApiManifest.format(selector))
+
+        assertTrue(parsed.errors.isEmpty())
+        assertEquals(listOf(selector), parsed.selectors)
+    }
+
 
     @Test
     fun `append skips a unique legacy method and preserves its original spelling`() {

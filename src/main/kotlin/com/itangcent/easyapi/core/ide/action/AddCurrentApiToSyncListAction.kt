@@ -28,6 +28,7 @@ import com.itangcent.easyapi.core.ide.sync.ChangedApiCandidate
 import com.itangcent.easyapi.core.ide.sync.ControllerApiManifest
 import com.itangcent.easyapi.core.ide.dialog.chooseSyncSelectors
 import com.itangcent.easyapi.core.ide.sync.ControllerApiSelector
+import com.itangcent.easyapi.core.ide.sync.ControllerMethodSelector
 import com.itangcent.easyapi.core.ide.sync.SyncControllerChoice
 import com.itangcent.easyapi.core.ide.sync.collectProjectSyncSelectors
 import com.itangcent.easyapi.core.ide.sync.existingMethodAliases
@@ -131,7 +132,7 @@ class AddCurrentApiToSyncListAction : AnAction() {
         selection: ApiSyncSelection,
         path: Path,
         indicator: ProgressIndicator,
-        choose: (List<SyncControllerChoice>, List<ControllerApiSelector>) -> List<ControllerApiSelector>?
+        choose: (List<SyncControllerChoice>, List<ControllerApiSelector>) -> List<ControllerMethodSelector>?
     ) {
         if (!DumbModeHelper.waitForSmartModeOrNotify(project)) return
         val scanStamp = read { PsiModificationTracker.getInstance(project).modificationCount }

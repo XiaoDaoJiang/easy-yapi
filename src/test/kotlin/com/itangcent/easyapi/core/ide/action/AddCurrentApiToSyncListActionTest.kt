@@ -14,7 +14,13 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.runInEdtAndWait
+import com.itangcent.easyapi.core.export.path
+import com.itangcent.easyapi.core.ide.sync.ControllerApiManifest
+import com.itangcent.easyapi.core.ide.sync.ControllerMethodSelector
+import com.itangcent.easyapi.core.ide.sync.ControllerSelector
+import com.itangcent.easyapi.core.ide.sync.ListedApiEndpointResolver
 import com.itangcent.easyapi.core.internal.threading.readSync
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
 import java.nio.file.Files
@@ -162,15 +168,49 @@ class AddCurrentApiToSyncListActionTest : EasyApiLightCodeInsightFixtureTestCase
             var shown = false
             val input = ProjectApiSelection(listOf(selection.file.virtualFile))
             AddCurrentApiToSyncListAction().appendSelection(project, input, path, EmptyProgressIndicator()) { choices, _ ->
-                val controller = requireNotNull(choices.single().whole)
+                val methods = choices.single().methods.mapNotNull { it.selector }
                 shown = true
                 WriteCommandAction.runWriteCommandAction(project) {
                     selection.document.insertString(0, "// edited while the preview was open\n")
                 }
-                listOf(controller)
+                methods
             }
             assertTrue(shown)
             assertEquals("", Files.readString(path))
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+
+    fun testAddingAllPreviewedMethodsDoesNotIncludeLaterControllerMethods() = runTest {
+        waitForClass("example.CaretSyncController")
+        val path = Files.createTempFile("easyapi-snapshot", ".txt")
+        try {
+            AddCurrentApiToSyncListAction().appendSelection(
+                project, ProjectApiSelection(listOf(selection.file.virtualFile)), path, EmptyProgressIndicator()
+            ) { choices, _ ->
+                choices.single().methods.mapNotNull { it.selector }
+            }
+            val saved = ControllerApiManifest.parse(Files.readString(path))
+            assertTrue(saved.errors.isEmpty())
+            assertEquals(2, saved.selectors.size)
+            assertTrue(saved.selectors.all { it is ControllerMethodSelector })
+
+            runInEdtAndWait {
+                WriteCommandAction.runWriteCommandAction(project) {
+                    val document = selection.document
+                    val classEnd = document.text.lastIndexOf('}')
+                    document.insertString(classEnd, "@GetMapping(\"/added-later\") public int later() { return 0; }\n")
+                    PsiDocumentManager.getInstance(project).commitDocument(document)
+                }
+            }
+            val allRoutes = ListedApiEndpointResolver(project).resolve(
+                listOf(ControllerSelector("example.CaretSyncController", 1))
+            ).endpoints.map { it.path }.toSet()
+            assertTrue("The new route should exist in the controller", "/added-later" in allRoutes)
+            val resolution = ListedApiEndpointResolver(project).resolve(saved.selectors)
+            assertTrue(resolution.errors.isEmpty())
+            assertEquals(setOf("/by-id", "/by-name"), resolution.endpoints.map { it.path }.toSet())
         } finally {
             Files.deleteIfExists(path)
         }

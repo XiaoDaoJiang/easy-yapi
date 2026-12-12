@@ -84,7 +84,9 @@ The initial implementation intentionally ignores non-Controller files, imports, 
 
 In the editor, place the caret in an endpoint method or on a controller declaration, or select text across methods. In the Project view, select one or more source files or folders. Right-click and choose **EasyApi → Sync APIs → Add Selected APIs to Sync List...**. Folders include controllers in their subfolders.
 
-Review the routes grouped by controller. Selecting a method includes all of its routes. The whole-controller option also includes future methods. Clearing a method switches that controller to individual signatures. The preview marks entries already covered by the list. Confirm with **Add to Sync List** to append your selection to `.easyapi/sync/sync-apis.txt`. Use **Open Sync List** in the notification to inspect it, then **Sync Listed APIs...** when ready to export.
+Expand a controller to review individual methods and their routes. Search by controller, interface name, Java method, HTTP verb, or route path. Checking a controller affects its visible methods. Filtering or collapsing the tree preserves your other selections. Selecting a method includes all of its routes.
+
+The preview marks entries already covered by the list. **Add to Sync List** saves the signatures of the methods selected in this preview to `.easyapi/sync/sync-apis.txt`. Use **Open Sync List** in the notification to inspect it, then **Sync Listed APIs...** when ready to export.
 
 ## Append Local Changes to Sync List
 

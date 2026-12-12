@@ -52,12 +52,11 @@ internal data class ManifestAppendResult(
 
 internal object ControllerApiManifest {
 
-    private val identifier = Regex("[A-Za-z_$][\\w$]*")
-    private val qualifiedName = Regex("[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*")
-    private val parameterType = Regex(
-        "[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*" +
-            "(?:<[\\w$?.,<>\\[\\] ]+>)?(?:\\[\\])*(?:\\.\\.\\.)?"
-    )
+    private const val IDENTIFIER = """\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}*"""
+    private const val TYPE_SEGMENT = """$IDENTIFIER(?:<[\p{javaJavaIdentifierPart}?.,<>\[\] ]+>)?"""
+    private val identifier = Regex(IDENTIFIER)
+    private val qualifiedName = Regex("""$IDENTIFIER(?:\.$IDENTIFIER)*""")
+    private val parameterType = Regex("""$TYPE_SEGMENT(?:\.$TYPE_SEGMENT)*(?:\[\])*(?:\.\.\.)?""")
 
     fun parse(content: String): ManifestParseResult {
         val selectors = mutableListOf<ControllerApiSelector>()

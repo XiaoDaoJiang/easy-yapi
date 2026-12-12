@@ -2,7 +2,11 @@ package com.itangcent.easyapi.core.ide.dialog
 
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.ui.table.JBTable
+import com.intellij.ui.DocumentAdapter
+import com.intellij.ui.SearchTextField
+import com.intellij.ui.treeStructure.treetable.TreeTable
+import com.intellij.ui.treeStructure.treetable.TreeTableModel
+import com.intellij.util.ui.ThreeStateCheckBox
 import com.itangcent.easyapi.core.export.ApiEndpoint
 import com.itangcent.easyapi.core.export.path
 import com.itangcent.easyapi.core.ide.sync.ControllerApiManifest
@@ -10,32 +14,51 @@ import com.itangcent.easyapi.core.ide.sync.ControllerApiSelector
 import com.itangcent.easyapi.core.ide.sync.ControllerMethodSelector
 import com.itangcent.easyapi.core.ide.sync.ControllerSelector
 import com.itangcent.easyapi.core.ide.sync.SyncControllerChoice
+import com.itangcent.easyapi.core.ide.sync.SyncMethodChoice
 import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.event.MouseEvent
+import java.util.Locale
 import javax.swing.JButton
 import javax.swing.JComponent
+import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
-import javax.swing.table.AbstractTableModel
+import javax.swing.JTable
+import javax.swing.JTree
+import javax.swing.SwingConstants
+import javax.swing.event.DocumentEvent
+import javax.swing.table.TableCellRenderer
+import javax.swing.tree.DefaultMutableTreeNode
+import javax.swing.tree.DefaultTreeModel
+import javax.swing.tree.TreePath
 
 /** @requires EDT */
 internal fun chooseSyncSelectors(
     project: Project,
     choices: List<SyncControllerChoice>,
     existing: List<ControllerApiSelector>
-): List<ControllerApiSelector>? {
-    val model = SyncEndpointTableModel(choices, existing)
+): List<ControllerMethodSelector>? {
+    val model = SyncEndpointTreeModel(choices, existing)
     val dialog = SyncEndpointSelectionDialog(project, model)
     return if (dialog.showAndGet()) model.selectedSelectors() else null
 }
 
+/** @requires EDT */
 internal class SyncEndpointSelectionDialog(
     project: Project,
-    private val selection: SyncEndpointTableModel
+    private val selection: SyncEndpointTreeModel
 ) : DialogWrapper(project) {
-    private val table = object : JBTable(selection) {
+    internal val search = SearchTextField(false).apply {
+        textEditor.emptyText.text = "Search controller, method, name, HTTP method, or path"
+    }
+    private val count = JLabel()
+    private val selectAll = JButton("Select All Methods")
+    private val deselectAll = JButton("Deselect All")
+    private var unfilteredExpansion = emptySet<List<String>>()
+    private var activeQuery = ""
+    internal val table: TreeTable = object : TreeTable(selection) {
         override fun getToolTipText(event: MouseEvent): String? {
             val row = rowAtPoint(event.point)
             val column = columnAtPoint(event.point)
@@ -43,28 +66,83 @@ internal class SyncEndpointSelectionDialog(
             return (getValueAt(row, column) as? String)?.takeIf(String::isNotBlank)
         }
     }.apply {
+        setRootVisible(false)
+        tree.showsRootHandles = true
         configureEndpointColumns(CHECK, HTTP_METHOD, PATH, NAME)
-        columnModel.getColumn(DECLARATION).preferredWidth = 255
+        columnModel.getColumn(CHECK).cellRenderer = SelectionCheckBox()
+        columnModel.getColumn(DECLARATION).preferredWidth = 295
         rowHeight = 24
+        emptyText.text = "No matching APIs"
+        if (selection.getChildCount(selection.root) == 1) tree.expandRow(0)
     }
 
     init {
         title = "Add Selected APIs to Sync List"
         setOKButtonText("Add to Sync List")
         init()
-        okAction.isEnabled = selection.hasSelection
-        selection.addTableModelListener { okAction.isEnabled = selection.hasSelection }
+        selection.selectionChanged = ::refreshSelection
+        selectAll.addActionListener { selection.setVisibleMethodsSelected(true) }
+        deselectAll.addActionListener { selection.setVisibleMethodsSelected(false) }
+        search.addDocumentListener(object : DocumentAdapter() {
+            override fun textChanged(e: DocumentEvent) {
+                filterTree(search.text)
+            }
+        })
+        refreshSelection()
     }
 
-    override fun createCenterPanel(): JComponent = JPanel(BorderLayout()).apply {
-        add(JPanel(FlowLayout(FlowLayout.TRAILING)).apply {
-            add(JButton("Select All Methods").apply { addActionListener { selection.selectAllMethods() } })
-            add(JButton("Deselect All").apply { addActionListener { selection.deselectAll() } })
+    override fun createCenterPanel(): JComponent = JPanel(BorderLayout(0, 6)).apply {
+        add(JPanel(BorderLayout(8, 0)).apply {
+            add(search, BorderLayout.CENTER)
+            add(JPanel(FlowLayout(FlowLayout.TRAILING, 4, 0)).apply {
+                add(selectAll)
+                add(deselectAll)
+            }, BorderLayout.EAST)
         }, BorderLayout.NORTH)
-        add(JScrollPane(table).apply { preferredSize = Dimension(900, 370) }, BorderLayout.CENTER)
+        add(JScrollPane(table).apply { preferredSize = Dimension(900, 400) }, BorderLayout.CENTER)
+        add(count, BorderLayout.SOUTH)
     }
 
-    override fun getPreferredFocusedComponent(): JComponent = table
+    override fun getPreferredFocusedComponent(): JComponent = search.textEditor
+
+    private fun filterTree(query: String) {
+        val normalized = query.trim().lowercase(Locale.ROOT)
+        if (normalized == activeQuery) return
+        val searchActive = normalized.isNotEmpty()
+        val rootPath = TreePath(selection.root)
+        if (searchActive && activeQuery.isEmpty()) {
+            unfilteredExpansion = table.tree.getExpandedDescendants(rootPath)
+                ?.toList()?.mapTo(mutableSetOf()) { it.labels() }.orEmpty()
+        }
+
+        activeQuery = normalized
+        selection.filter(normalized)
+        table.tree.expandPath(rootPath)
+        for (controller in selection.controllerPaths()) {
+            if (searchActive || controller.labels() in unfilteredExpansion) table.tree.expandPath(controller)
+            if (!searchActive) {
+                val node = controller.lastPathComponent
+                for (index in 0 until selection.getChildCount(node)) {
+                    val method = controller.pathByAddingChild(selection.getChild(node, index))
+                    if (method.labels() in unfilteredExpansion) table.tree.expandPath(method)
+                }
+            }
+        }
+        refreshSelection()
+    }
+
+    private fun refreshSelection() {
+        okAction.isEnabled = selection.hasSelection
+        val hidden = selection.hiddenSelectionCount
+        count.text = if (hidden > 0) "${selection.selectedCount} selected ($hidden hidden)" else "${selection.selectedCount} selected"
+        selectAll.text = if (activeQuery.isNotEmpty()) "Select Matches" else "Select All Methods"
+        deselectAll.text = if (activeQuery.isNotEmpty()) "Deselect Matches" else "Deselect All"
+        selectAll.isEnabled = selection.hasVisibleMethods
+        deselectAll.isEnabled = selection.hasVisibleMethods
+        table.repaint()
+    }
+
+    private fun TreePath.labels(): List<String> = path.drop(1).map(Any::toString)
 }
 
 private const val CHECK = 0
@@ -73,102 +151,148 @@ private const val HTTP_METHOD = 2
 private const val PATH = 3
 private const val NAME = 4
 
-internal class SyncEndpointTableModel(
+/** @requires EDT */
+internal class SyncEndpointTreeModel(
     private val choices: List<SyncControllerChoice>,
     existing: List<ControllerApiSelector>
-) : AbstractTableModel() {
-    private data class Row(
-        val controller: SyncControllerChoice,
-        val method: ControllerMethodSelector? = null,
-        val endpoint: ApiEndpoint? = null
-    )
+) : DefaultTreeModel(DefaultMutableTreeNode()), TreeTableModel {
+    private class Node(
+        label: String,
+        val selectors: List<ControllerMethodSelector> = emptyList(),
+        val routes: List<ApiEndpoint> = emptyList(),
+        val coverage: String? = null
+    ) : DefaultMutableTreeNode(label)
 
     private val columns = listOf("", "Controller / method", "Method", "Path", "Name / sync list")
-    private val rows = buildList {
-        for (controller in choices) {
-            add(Row(controller))
-            for (method in controller.methods) {
-                method.endpoints.forEach { add(Row(controller, method.selector, it)) }
-            }
-        }
-    }
-    private val availableMethods = choices.flatMap { group -> group.methods.mapNotNull { it.selector } }
+    private val availableMethods = choices.flatMap { choice -> choice.methods.mapNotNull { it.selector } }.distinct()
     private val selectedMethods = availableMethods.toMutableSet()
-    private val wholeControllers = choices.mapNotNull { it.whole?.className }.toMutableSet()
-    private val existingControllers = existing.filterIsInstance<ControllerSelector>().map { it.className }.toSet()
-    private val existingMethods = existing.groupBy { it.className }.let { byClass ->
-        availableMethods.filterTo(mutableSetOf()) { method ->
-            byClass[method.className].orEmpty().any { ControllerApiManifest.covers(it, method) }
-        }
+    private val existingByController = existing.groupBy { it.className }
+    private var visibleMethods = emptyList<ControllerMethodSelector>()
+
+    var selectionChanged: () -> Unit = {}
+    val selectedCount: Int get() = selectedMethods.size
+    val hasSelection: Boolean get() = selectedMethods.isNotEmpty()
+    val hasVisibleMethods: Boolean get() = visibleMethods.isNotEmpty()
+    val hiddenSelectionCount: Int get() = selectedCount - visibleMethods.count(selectedMethods::contains)
+
+    init {
+        filter("")
     }
 
-    val hasSelection: Boolean get() = wholeControllers.isNotEmpty() || selectedMethods.isNotEmpty()
+    fun selectedSelectors(): List<ControllerMethodSelector> = availableMethods.filter(selectedMethods::contains)
 
-    fun selectedSelectors(): List<ControllerApiSelector> = buildList {
-        for (group in choices) {
-            if (group.whole != null && group.className in wholeControllers) add(group.whole)
-            else group.methods.mapNotNullTo(this) { it.selector?.takeIf(selectedMethods::contains) }
-        }
+    fun controllerPaths(): List<TreePath> = (0 until getChildCount(root)).map {
+        TreePath(arrayOf(root, getChild(root, it)))
     }
+
+    fun filter(query: String) {
+        val words = query.trim().lowercase(Locale.ROOT).split(Regex("""\s+""")).filter(String::isNotEmpty)
+        val newVisible = mutableListOf<ControllerMethodSelector>()
+        val rootNode = root as DefaultMutableTreeNode
+        rootNode.removeAllChildren()
+        for (choice in choices) {
+            val matches = choice.methods.filter { matchesSearch(choice.className, it, words) }
+            if (matches.isEmpty()) continue
+            val selectors = matches.mapNotNull { it.selector }
+            val coverage = if (existingByController[choice.className].orEmpty().any { it is ControllerSelector }) {
+                "Already covered by entire controller"
+            } else null
+            val controller = Node("${choice.className} (${matches.size})", selectors, coverage = coverage)
+            for (method in matches) controller.add(methodNode(method))
+            rootNode.add(controller)
+            newVisible.addAll(selectors)
+        }
+        visibleMethods = newVisible.distinct()
+        reload()
+    }
+
+    fun setVisibleMethodsSelected(selected: Boolean) = setSelected(visibleMethods, selected)
 
     override fun getColumnCount(): Int = columns.size
-    override fun getRowCount(): Int = rows.size
     override fun getColumnName(column: Int): String = columns[column]
-    override fun getColumnClass(columnIndex: Int): Class<*> =
-        if (columnIndex == CHECK) Boolean::class.javaObjectType else String::class.java
+    override fun getColumnClass(column: Int): Class<*> = when (column) {
+        CHECK -> Boolean::class.javaObjectType
+        DECLARATION -> TreeTableModel::class.java
+        else -> String::class.java
+    }
 
-    override fun getValueAt(rowIndex: Int, columnIndex: Int): Any? {
-        val row = rows[rowIndex]
-        val group = row.controller
-        val method = row.method
-        return when (columnIndex) {
+    override fun getValueAt(node: Any, column: Int): Any? {
+        val item = node as? Node ?: return null
+        return when (column) {
             CHECK -> when {
-                row.endpoint == null && group.whole == null -> null
-                group.className in wholeControllers -> true
-                else -> method != null && method in selectedMethods
+                item.selectors.isEmpty() -> null
+                item.selectors.all(selectedMethods::contains) -> true
+                item.selectors.none(selectedMethods::contains) -> false
+                else -> null
             }
-            DECLARATION -> if (row.endpoint == null) group.className else
-                method?.let { "    ${it.methodName}(${it.parameterTypeNames.orEmpty().joinToString(", ")})" }
-                    ?: "    Entire controller only"
-            HTTP_METHOD -> row.endpoint?.displayMethod
-            PATH -> row.endpoint?.path ?: if (group.whole != null) "Entire controller (includes future methods)" else ""
-            NAME -> when {
-                row.endpoint == null && group.className in existingControllers -> "Already covered by entire controller"
-                row.endpoint == null -> ""
-                method != null && method in existingMethods -> listOfNotNull(row.endpoint.name, "Already in sync list").joinToString(" · ")
-                else -> row.endpoint.name
-            }
+            DECLARATION -> item.userObject
+            HTTP_METHOD -> item.routes.map(ApiEndpoint::displayMethod).distinct().joinToString(", ")
+            PATH -> item.routes.joinToString(" · ") { it.path }
+            NAME -> (item.routes.mapNotNull { it.name }.distinct() + listOfNotNull(item.coverage)).joinToString(" · ")
             else -> null
         }
     }
 
-    override fun isCellEditable(rowIndex: Int, columnIndex: Int): Boolean {
-        val row = rows[rowIndex]
-        return columnIndex == CHECK && (if (row.endpoint == null) row.controller.whole != null else row.method != null)
+    override fun isCellEditable(node: Any, column: Int): Boolean =
+        column == CHECK && node is Node && node.selectors.isNotEmpty()
+
+    override fun setValueAt(value: Any?, node: Any, column: Int) {
+        if (value is Boolean && column == CHECK && node is Node) setSelected(node.selectors, value)
     }
 
-    override fun setValueAt(aValue: Any?, rowIndex: Int, columnIndex: Int) {
-        if (aValue !is Boolean || !isCellEditable(rowIndex, columnIndex)) return
-        val row = rows[rowIndex]
-        if (row.endpoint == null && aValue) {
-            wholeControllers.add(row.controller.className)
-            row.controller.methods.mapNotNullTo(selectedMethods) { it.selector }
-        } else {
-            wholeControllers.remove(row.controller.className)
-            row.method?.let { if (aValue) selectedMethods.add(it) else selectedMethods.remove(it) }
+    override fun setTree(tree: JTree) = Unit
+
+    private fun setSelected(methods: List<ControllerMethodSelector>, selected: Boolean) {
+        if (selected) selectedMethods.addAll(methods) else selectedMethods.removeAll(methods.toSet())
+        selectionChanged()
+    }
+
+    private fun methodNode(method: SyncMethodChoice): Node {
+        val selector = method.selector
+        val signature = selector?.signature() ?: "No selectable method signature"
+        val coverage = if (selector != null && existingByController[selector.className].orEmpty().any {
+                ControllerApiManifest.covers(it, selector)
+            }) "Already in sync list" else null
+        return Node(signature, listOfNotNull(selector), method.endpoints, coverage).apply {
+            if (method.endpoints.size > 1) {
+                for (endpoint in method.endpoints) add(Node("Route", routes = listOf(endpoint)))
+            }
         }
-        fireTableDataChanged()
     }
 
-    fun selectAllMethods() {
-        wholeControllers.clear()
-        selectedMethods.addAll(availableMethods)
-        fireTableDataChanged()
+    private fun matchesSearch(className: String, method: SyncMethodChoice, words: List<String>): Boolean {
+        if (words.isEmpty()) return true
+        val declaration = "$className ${method.selector?.signature().orEmpty()}"
+        return method.endpoints.any { endpoint ->
+            val text = "$declaration ${endpoint.displayMethod} ${endpoint.path} ${endpoint.name.orEmpty()}".lowercase(Locale.ROOT)
+            words.all(text::contains)
+        }
     }
 
-    fun deselectAll() {
-        wholeControllers.clear()
-        selectedMethods.clear()
-        fireTableDataChanged()
+    private fun ControllerMethodSelector.signature(): String =
+        "$methodName(${parameterTypeNames.orEmpty().joinToString(", ")})"
+}
+
+private class SelectionCheckBox : ThreeStateCheckBox(), TableCellRenderer {
+    private val emptyCell = JPanel()
+
+    init {
+        horizontalAlignment = SwingConstants.CENTER
+        isOpaque = true
+    }
+
+    override fun getTableCellRendererComponent(
+        table: JTable, value: Any?, isSelected: Boolean, hasFocus: Boolean, row: Int, column: Int
+    ): JComponent {
+        val cellBackground = if (isSelected) table.selectionBackground else table.background
+        if (!table.isCellEditable(row, column)) return emptyCell.apply { background = cellBackground }
+        state = when (value) {
+            true -> State.SELECTED
+            false -> State.NOT_SELECTED
+            else -> State.DONT_CARE
+        }
+        background = cellBackground
+        foreground = if (isSelected) table.selectionForeground else table.foreground
+        return this
     }
 }

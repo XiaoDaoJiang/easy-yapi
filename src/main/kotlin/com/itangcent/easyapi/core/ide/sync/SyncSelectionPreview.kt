@@ -19,14 +19,9 @@ import com.itangcent.easyapi.core.logging.console
 import com.itangcent.easyapi.core.psi.type.areMethodsRelated
 import com.itangcent.easyapi.core.util.FileType
 
-/** [whole] is available only if the invocation selected the entire controller. */
-internal data class SyncControllerChoice(
-    val whole: ControllerSelector?,
-    val methods: List<SyncMethodChoice>,
-    val className: String
-)
+internal data class SyncControllerChoice(val methods: List<SyncMethodChoice>, val className: String)
 
-/** A null selector means these routes can only be represented by the controller wildcard. */
+/** A null selector means these routes cannot be written as an exact method signature. */
 internal data class SyncMethodChoice(val selector: ControllerMethodSelector?, val endpoints: List<ApiEndpoint>)
 
 /** Returns the visible signatures that a name-only manifest entry can resolve without ambiguity.
@@ -113,31 +108,27 @@ internal suspend fun resolveSyncChoices(
 ): List<SyncControllerChoice> {
     val resolution = ListedApiEndpointResolver(project).resolve(selectors, indicator)
     resolution.errors.forEach { project.console.warn(it.message) }
-    val matched = resolution.matchedSelectors.groupBy { it.className }
     return resolution.endpoints.groupBy { it.sourceClass }.mapNotNull { (owner, endpoints) ->
         indicator.checkCanceled()
         if (owner == null) return@mapNotNull null
         val name = read { owner.qualifiedName } ?: return@mapNotNull null
-        val targets = matched[name].orEmpty()
-        val whole = targets.filterIsInstance<ControllerSelector>().singleOrNull()
         val methods = linkedMapOf<ControllerMethodSelector?, MutableList<ApiEndpoint>>()
         for ((source, routes) in endpoints.groupBy { it.sourceMethod }) {
             indicator.checkCanceled()
-            val method = if (source != null) read { declaredSelector(owner, name, source) } else null
-            // A method-only invocation can never add a wildcard for an inherited or synthetic route.
-            if (method != null || whole != null) methods.getOrPut(method) { mutableListOf() }.addAll(routes)
+            val method = if (source != null) read { exactSelector(owner, name, source) } else null
+            methods.getOrPut(method) { mutableListOf() }.addAll(routes)
         }
-        if (methods.isEmpty()) null else SyncControllerChoice(
-            whole, methods.map { (method, routes) -> SyncMethodChoice(method, routes) }, name
-        )
+        SyncControllerChoice(methods.map { (method, routes) -> SyncMethodChoice(method, routes) }, name)
     }.sortedBy { it.className }
 }
 
 /** @requires ReadAction context */
-private suspend fun declaredSelector(owner: PsiClass, name: String, source: PsiMethod): ControllerMethodSelector? {
-    val declared = owner.findMethodsByName(source.name, false)
-    val method = declared.singleOrNull { areMethodsRelated(it, source) } ?: return null
+private suspend fun exactSelector(owner: PsiClass, name: String, source: PsiMethod): ControllerMethodSelector? {
+    val relatedDeclarations = owner.findMethodsByName(source.name, false).filter { areMethodsRelated(it, source) }
+    val method = if (relatedDeclarations.isEmpty()) source else relatedDeclarations.singleOrNull() ?: return null
     val parameters = method.parameterList.parameters.map { it.type.canonicalText }
+    val resolved = findExactManifestMethod(owner, method.name, parameters) ?: return null
+    if (!areMethodsRelated(resolved, source)) return null
     return ControllerMethodSelector(name, method.name, parameters, 1).takeIf { it.isRepresentable() }
 }
 
