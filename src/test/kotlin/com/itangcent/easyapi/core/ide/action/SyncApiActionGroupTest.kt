@@ -51,6 +51,7 @@ class SyncApiActionGroupTest : EasyApiLightCodeInsightFixtureTestCase() {
         const val SYNC_API_GROUP_ID = "com.itangcent.idea.easy_api.actions.ApiSyncGroup"
         val SYNC_ACTION_IDS = listOf(
             "com.itangcent.idea.easy_api.actions.SyncChangedApisAction",
+            "com.itangcent.idea.easy_api.actions.AddCurrentApiToSyncListAction",
             "com.itangcent.idea.easy_api.actions.AppendLocalChangesToSyncListAction",
             "com.itangcent.idea.easy_api.actions.SyncListedApisAction"
         )

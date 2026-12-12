@@ -11,14 +11,15 @@ This guide walks through the most common EasyYapi workflows — installation, fi
 1. [Install](#install)
 2. [First Export](#first-export)
 3. [Sync Changed APIs](#sync-changed-apis)
-4. [Append Local Changes to Sync List](#append-local-changes-to-sync-list)
-5. [Sync Listed APIs](#sync-listed-apis)
-6. [API Explorer](#api-explorer)
-7. [Search](#search)
-8. [Field Conversion](#field-conversion)
-9. [Pre/Post Scripts](#prepost-scripts)
-10. [AI-assisted Rule Creation](#ai-assisted-rule-creation)
-11. [Using EasyYapi from an MCP Client](#using-easyyapi-from-an-mcp-client)
+4. [Add the current API to the sync list](#add-the-current-api-to-the-sync-list)
+5. [Append Local Changes to Sync List](#append-local-changes-to-sync-list)
+6. [Sync Listed APIs](#sync-listed-apis)
+7. [API Explorer](#api-explorer)
+8. [Search](#search)
+9. [Field Conversion](#field-conversion)
+10. [Pre/Post Scripts](#prepost-scripts)
+11. [AI-assisted Rule Creation](#ai-assisted-rule-creation)
+12. [Using EasyYapi from an MCP Client](#using-easyyapi-from-an-mcp-client)
 
 ---
 
@@ -78,6 +79,12 @@ Invoke **EasyYapi → Sync APIs → Sync Changed APIs...** to inspect Java files
 The initial implementation intentionally ignores non-Controller files, imports, fields, initializer blocks, inner classes, whitespace-only edits, and deleted source files. A deleted line inside a surviving method is accepted only when the previous method maps exactly to the current fully qualified class, method name, and parameter types. Unresolved changes are reported instead of guessed.
 
 ---
+
+## Add the current API to the sync list
+
+In a Java editor, place the caret in an endpoint method, right-click, and choose **EasyApi → Sync APIs → Add Current API to Sync List**. Select text across several methods to add them together. To include the entire controller, place the caret on its class name or class annotation.
+
+The action appends method signatures or a controller wildcard to `.easyapi/sync/sync-apis.txt`. Use **Open Sync List** in the notification to inspect the entries. When you are ready to export, choose **Sync APIs → Sync Listed APIs...**.
 
 ## Append Local Changes to Sync List
 
