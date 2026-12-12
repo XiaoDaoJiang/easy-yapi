@@ -11,6 +11,7 @@ import com.itangcent.easyapi.core.export.ApiEndpoint
 import com.itangcent.easyapi.core.export.recognizer.CompositeApiClassRecognizer
 import com.itangcent.easyapi.core.internal.threading.read
 import com.itangcent.easyapi.core.logging.console
+import com.itangcent.easyapi.core.psi.type.ResolvedType
 import com.itangcent.easyapi.core.psi.type.areMethodsRelated
 
 internal data class ListedApiResolutionError(val message: String, val selector: ControllerApiSelector? = null)
@@ -20,6 +21,27 @@ internal data class ListedApiResolution(
     val errors: List<ListedApiResolutionError>,
     val matchedSelectors: Set<ControllerApiSelector> = emptySet()
 )
+
+/** Finds a signature in the controller first, then among its inherited methods.
+ * @requires ReadAction context
+ */
+internal fun findExactManifestMethod(
+    owner: PsiClass,
+    methodName: String,
+    parameterTypes: List<String>
+): PsiMethod? {
+    val declared = owner.findMethodsByName(methodName, false).filter { method ->
+        method.parameterList.parameters.map { it.type.canonicalText } == parameterTypes
+    }
+    if (declared.isNotEmpty()) return declared.singleOrNull()
+    val inherited = owner.findMethodsByName(methodName, true).distinct().filter { method ->
+        method.parameterList.parameters.map { it.type.canonicalText } == parameterTypes
+    }
+    if (inherited.size <= 1) return inherited.singleOrNull()
+    // Use the same most-specific declaration as the framework exporters.
+    return ResolvedType.ClassType(owner, emptyList()).suitableMethods()
+        .map { it.psiMethod }.singleOrNull { it in inherited }
+}
 
 internal class ListedApiEndpointResolver(private val project: Project) {
 
@@ -123,23 +145,21 @@ internal class ListedApiEndpointResolver(private val project: Project) {
         selector: ControllerMethodSelector,
         errors: MutableList<ListedApiResolutionError>
     ): ResolvedMethod? {
-        val namedMethods = psiClass.findMethodsByName(selector.methodName, false).toList()
-        if (namedMethods.isEmpty()) {
-            errors += error(selector, "method '${selector.methodName}' was not found")
-            return null
-        }
-
         val method = if (selector.parameterTypeNames == null) {
-            if (namedMethods.size != 1) {
-                errors += error(selector, "method '${selector.methodName}' is overloaded; specify parameter types")
+            val namedMethods = psiClass.findMethodsByName(selector.methodName, false)
+            namedMethods.singleOrNull() ?: run {
+                val message = if (namedMethods.isEmpty()) "was not found" else "is overloaded; specify parameter types"
+                errors += error(selector, "method '${selector.methodName}' $message")
                 return null
             }
-            namedMethods.single()
         } else {
-            namedMethods.singleOrNull { method ->
-                method.parameterList.parameters.map { it.type.canonicalText } == selector.parameterTypeNames
-            } ?: run {
-                errors += error(selector, "method '${selector.methodName}' has no matching parameter signature")
+            findExactManifestMethod(psiClass, selector.methodName, selector.parameterTypeNames) ?: run {
+                val message = if (psiClass.findMethodsByName(selector.methodName, true).isEmpty()) {
+                    "was not found"
+                } else {
+                    "has no matching parameter signature"
+                }
+                errors += error(selector, "method '${selector.methodName}' $message")
                 return null
             }
         }

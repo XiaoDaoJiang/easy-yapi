@@ -93,38 +93,11 @@ class ExportDialog(
 
         init()
         updateOptionsPanel()
-        setupEndpointTable()
+        endpointTable.configureEndpointColumns(COL_SELECT, COL_METHOD, COL_PATH, COL_NAME)
 
         if (availableChannels.isEmpty()) {
             okAction.isEnabled = false
         }
-    }
-
-    private fun setupEndpointTable() {
-        endpointTable.autoResizeMode = JBTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS
-
-        val selectCol = endpointTable.columnModel.getColumn(COL_SELECT)
-        selectCol.maxWidth = 50
-        selectCol.minWidth = 40
-        selectCol.preferredWidth = 40
-        selectCol.resizable = false
-        selectCol.cellRenderer = CheckboxRenderer()
-        selectCol.cellEditor = CheckboxEditor()
-
-        val methodCol = endpointTable.columnModel.getColumn(COL_METHOD)
-        methodCol.maxWidth = 80
-        methodCol.minWidth = 60
-        methodCol.preferredWidth = 70
-        methodCol.resizable = false
-        methodCol.cellRenderer = MethodCellRenderer()
-
-        val pathCol = endpointTable.columnModel.getColumn(COL_PATH)
-        pathCol.preferredWidth = 250
-        pathCol.minWidth = 100
-
-        val nameCol = endpointTable.columnModel.getColumn(COL_NAME)
-        nameCol.preferredWidth = 180
-        nameCol.minWidth = 80
     }
 
     private fun loadDefaultValues() {
@@ -273,8 +246,7 @@ private class EndpointTableModel(
 
     override fun getValueAt(rowIndex: Int, columnIndex: Int): Any? = when (columnIndex) {
         COL_SELECT -> rows[rowIndex].selected
-        COL_METHOD -> rows[rowIndex].endpoint.httpMetadata?.method?.name
-            ?: rows[rowIndex].endpoint.metadata.protocol
+        COL_METHOD -> rows[rowIndex].endpoint.displayMethod
 
         COL_PATH -> rows[rowIndex].endpoint.path
         COL_NAME -> rows[rowIndex].endpoint.name ?: ""
@@ -315,6 +287,35 @@ private class EndpointTableModel(
 
     fun getSelectedEndpoints(): List<EndpointSelection> {
         return rows.filter { it.selected }.map { EndpointSelection(it.endpoint) }
+    }
+}
+
+internal val ApiEndpoint.displayMethod: String get() = httpMetadata?.method?.name ?: metadata.protocol
+
+internal fun JBTable.configureEndpointColumns(select: Int, method: Int, path: Int, name: Int) {
+    autoResizeMode = JBTable.AUTO_RESIZE_SUBSEQUENT_COLUMNS
+    columnModel.getColumn(select).apply {
+        maxWidth = 50
+        minWidth = 40
+        preferredWidth = 40
+        resizable = false
+        cellRenderer = CheckboxRenderer()
+        cellEditor = CheckboxEditor()
+    }
+    columnModel.getColumn(method).apply {
+        maxWidth = 80
+        minWidth = 60
+        preferredWidth = 70
+        resizable = false
+        cellRenderer = MethodCellRenderer()
+    }
+    columnModel.getColumn(path).apply {
+        preferredWidth = 250
+        minWidth = 100
+    }
+    columnModel.getColumn(name).apply {
+        preferredWidth = 180
+        minWidth = 80
     }
 }
 
@@ -367,6 +368,8 @@ private class CheckboxRenderer : JCheckBox(), TableCellRenderer {
         column: Int
     ): Component {
         this.isSelected = value as? Boolean ?: false
+        isEnabled = table?.isCellEditable(row, column) ?: true
+        isVisible = value != null
         if (isSelected) {
             foreground = table?.selectionForeground
             background = table?.selectionBackground
