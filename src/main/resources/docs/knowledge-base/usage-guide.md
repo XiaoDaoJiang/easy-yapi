@@ -11,14 +11,15 @@ This guide walks through the most common EasyYapi workflows — installation, fi
 1. [Install](#install)
 2. [First Export](#first-export)
 3. [Sync Changed APIs](#sync-changed-apis)
-4. [Append Local Changes to Sync List](#append-local-changes-to-sync-list)
-5. [Sync Listed APIs](#sync-listed-apis)
-6. [API Explorer](#api-explorer)
-7. [Search](#search)
-8. [Field Conversion](#field-conversion)
-9. [Pre/Post Scripts](#prepost-scripts)
-10. [AI-assisted Rule Creation](#ai-assisted-rule-creation)
-11. [Using EasyYapi from an MCP Client](#using-easyyapi-from-an-mcp-client)
+4. [Add selected APIs to the sync list](#add-selected-apis-to-the-sync-list)
+5. [Append Local Changes to Sync List](#append-local-changes-to-sync-list)
+6. [Sync Listed APIs](#sync-listed-apis)
+7. [API Explorer](#api-explorer)
+8. [Search](#search)
+9. [Field Conversion](#field-conversion)
+10. [Pre/Post Scripts](#prepost-scripts)
+11. [AI-assisted Rule Creation](#ai-assisted-rule-creation)
+12. [Using EasyYapi from an MCP Client](#using-easyyapi-from-an-mcp-client)
 
 ---
 
@@ -78,6 +79,14 @@ Invoke **EasyYapi → Sync APIs → Sync Changed APIs...** to inspect Java files
 The initial implementation intentionally ignores non-Controller files, imports, fields, initializer blocks, inner classes, whitespace-only edits, and deleted source files. A deleted line inside a surviving method is accepted only when the previous method maps exactly to the current fully qualified class, method name, and parameter types. Unresolved changes are reported instead of guessed.
 
 ---
+
+## Add selected APIs to the sync list
+
+In the editor, place the caret in an endpoint method or on a controller declaration, or select text across methods. In the Project view, select one or more source files or folders. Right-click and choose **EasyApi → Sync APIs → Add Selected APIs to Sync List...**. Folders include controllers in their subfolders.
+
+Expand a controller to review individual methods and their routes. Search by controller, interface name, Java method, HTTP verb, or route path. Checking a controller affects its visible methods. Filtering or collapsing the tree preserves your other selections. Selecting a method includes all of its routes.
+
+The preview marks entries already covered by the list. **Add to Sync List** saves the signatures of the methods selected in this preview to `.easyapi/sync/sync-apis.txt`. Use **Open Sync List** in the notification to inspect it, then **Sync Listed APIs...** when ready to export.
 
 ## Append Local Changes to Sync List
 
