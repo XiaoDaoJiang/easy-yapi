@@ -100,7 +100,9 @@ Recommended workflow: use **EasyYapi → Sync APIs → Append Local Changes to S
 
 In the **Git Log**, right-click one or more commits and choose **Preview Selected Commits for API Sync List...**. This combines changes from each selected commit relative to its first parent. To see the net change between two revisions in one repository, select both and choose **Compare Two Revisions for API Sync List...**, then pick the comparison direction.
 
-The preview shows Java selectors that resolve to current workspace APIs and the reasons other changes were skipped. Review the selection and choose **Append to Sync List** to add missing entries to `.easyapi/sync/sync-apis.txt`. Cancel closes the preview without writing. If the workspace changes, reopen the preview. Run **Sync Listed APIs...** separately when ready to export.
+The preview shows the selected Git range above a searchable tree of APIs from your current workspace. Hover over the range to see the repository paths and full commit hashes. Expand a controller to review methods and routes. All selectable methods start checked. Filter by controller, method, API name, HTTP verb, or path. While a filter is active, checking a controller or choosing **Select Matches** or **Deselect Matches** affects matching methods only. Selections outside the filter are preserved. Expand **Skipped** to inspect changes that could not be matched.
+
+Choose **Add to Sync List** to save the checked method signatures to `.easyapi/sync/sync-apis.txt`. Checking an entire controller saves its currently selected methods, so methods added later require another preview. Each selected method includes all its routes. Cancel closes the preview without writing. If the workspace changes, reopen the preview. Run **Sync Listed APIs...** when ready to export.
 
 ## Sync Listed APIs
 

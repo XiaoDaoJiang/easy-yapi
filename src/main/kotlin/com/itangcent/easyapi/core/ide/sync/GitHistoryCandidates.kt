@@ -18,9 +18,11 @@ import git4idea.commands.Git
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
 
+internal data class GitHistoryPreview(val choices: List<SyncControllerChoice>, val warnings: List<String>)
+
 internal class GitHistoryCandidates(private val project: Project) {
     /** @requires Background context */
-    suspend fun resolve(commits: List<CommitId>, compare: Boolean, indicator: ProgressIndicator): ChangedApiCandidateResolution {
+    suspend fun resolve(commits: List<CommitId>, compare: Boolean, indicator: ProgressIndicator): GitHistoryPreview {
         val (symbols, skipped) = history(commits, compare, indicator)
         val warnings = skipped.toMutableSet()
         val current = mutableSetOf<ControllerApiSelector>()
@@ -61,9 +63,7 @@ internal class GitHistoryCandidates(private val project: Project) {
             warnings += "${ControllerApiManifest.format(unmatched)}: $reason"
         }
         indicator.checkCanceled()
-        return ChangedApiCandidateResolution(
-            resolution.matchedSelectors.map { ChangedApiCandidate(it, "Git history") }, warnings.toList()
-        )
+        return GitHistoryPreview(syncChoicesForEndpoints(resolution.endpoints, indicator), warnings.toList())
     }
 
     /** @requires Background context */

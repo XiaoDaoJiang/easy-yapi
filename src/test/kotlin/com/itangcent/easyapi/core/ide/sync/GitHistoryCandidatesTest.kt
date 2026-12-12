@@ -2,14 +2,19 @@ package com.itangcent.easyapi.core.ide.sync
 
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.EmptyProgressIndicator
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsDirectoryMapping
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.vcs.log.CommitId
 import com.intellij.vcs.log.impl.HashImpl
 import com.itangcent.easyapi.core.export.path
+import com.itangcent.easyapi.core.ide.action.AppendGitCommitsToSyncListAction
+import com.itangcent.easyapi.core.ide.action.CompareGitRevisionsForSyncListAction
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
 import java.nio.file.Files
 
@@ -43,13 +48,16 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
             }
         """.trimIndent()
         file.writeText(base)
-        git("add", "demo/Demo.java")
+        val removed = repo.resolve("demo/Removed.java")
+        removed.writeText("package demo; public class Removed {}")
+        git("add", "demo/Demo.java", "demo/Removed.java")
         git("commit", "-m", "root")
         file.writeText(base.replace("a() { return 1", "a() { return 2"))
         git("commit", "-am", "change")
         file.writeText(base)
         git("commit", "-am", "undo")
         file.writeText(base.replace("/a", "/workspace").replace("b() { return 1", "b() { return 3"))
+        check(removed.delete())
         val root = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(repo)!!
         val manager = ProjectLevelVcsManager.getInstance(project)
         val previous = manager.directoryMappings.toList()
@@ -60,29 +68,71 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
             val menu = actions.getAction("Vcs.Log.ContextMenu") as DefaultActionGroup
             val registered = menu.getChildren(null).mapNotNull(actions::getId)
             assertTrue(registered.containsAll(listOf("EasyApi.AppendGitCommitsToSyncList", "EasyApi.CompareGitRevisionsForSyncList")))
-            val resolver = GitHistoryCandidates(project)
             fun id(ref: String) = CommitId(HashImpl.build(git("rev-parse", ref)), root)
             val indicator = EmptyProgressIndicator()
             val first = id("HEAD~2")
             val update = id("HEAD~1")
             val undo = id("HEAD")
-            val union = resolver.resolve(listOf(update, undo), false, indicator)
-            assertEquals(union.warnings.toString(), listOf("demo.Demo#a()"),
-                union.candidates.map { ControllerApiManifest.format(it.selector) })
             val manifest = repo.toPath().resolve(".easyapi/sync/sync-apis.txt")
-            val stale = runCatching {
-                ControllerApiManifest.append(manifest, union.candidates) { error("Workspace changed") }
+            val append = AppendGitCommitsToSyncListAction()
+            val compare = CompareGitRevisionsForSyncListAction()
+            var shown = false
+            append.reviewSelection(project, listOf(update, undo), manifest, indicator) { choices, _, context ->
+                assertTrue(context.scope.contains("2"))
+                assertEquals("${root.path} @ ${update.hash.asString()}\n${root.path} @ ${undo.hash.asString()}", context.scopeDetails)
+                val method = choices.single().methods.single()
+                assertEquals("demo.Demo#a()", ControllerApiManifest.format(method.selector!!))
+                assertEquals("/workspace", method.endpoints.single().path)
+                shown = true
+                null
             }
-            assertEquals("Workspace changed", stale.exceptionOrNull()?.message)
+            assertTrue("Cancelling should close the populated preview", shown)
             assertFalse(Files.exists(manifest))
-            assertEquals(listOf("demo.Demo#a()"), ControllerApiManifest.append(manifest, union.candidates).appendedSelectors)
-            assertFalse(ControllerApiManifest.append(manifest, union.candidates).written)
+            shown = false
+            compare.reviewSelection(project, listOf(first, undo), manifest, indicator) { choices, _, context ->
+                assertTrue(context.scope.contains("${first.hash.toShortString()} → ${undo.hash.toShortString()}"))
+                assertEquals("${root.path} @ ${first.hash.asString()} → ${root.path} @ ${undo.hash.asString()}", context.scopeDetails)
+                assertTrue(choices.isEmpty())
+                shown = true
+                emptyList()
+            }
+            assertTrue("An empty revision diff should still open the preview", shown)
+            assertFalse(Files.exists(manifest))
+            append.reviewSelection(project, listOf(first), manifest, indicator) { choices, _, context ->
+                assertTrue(context.scope.contains(first.hash.toShortString()))
+                assertTrue(context.warnings.any { it.contains("demo.Removed") && it.contains("missing") })
+                val methods = choices.single().methods.mapNotNull { it.selector }
+                assertEquals(setOf("a", "b"), methods.map { it.methodName }.toSet())
+                listOf(methods.single { it.methodName == "b" })
+            }
+            assertEquals(listOf("demo.Demo#b()"), Files.readAllLines(manifest))
             val saved = ControllerApiManifest.parse(Files.readString(manifest))
-            assertEquals(listOf("/workspace"), ListedApiEndpointResolver(project).resolve(saved.selectors).endpoints.map { it.path })
-            assertTrue(resolver.resolve(listOf(first, undo), true, indicator).candidates.isEmpty())
-            val added = resolver.resolve(listOf(first), false, indicator)
-            assertEquals(added.warnings.toString(), listOf("demo.Demo#*"),
-                added.candidates.map { ControllerApiManifest.format(it.selector) })
+            assertEquals(listOf("/b"), ListedApiEndpointResolver(project).resolve(saved.selectors).endpoints.map { it.path })
+            Files.writeString(manifest, "demo.Demo#b\n")
+            val duplicate = append.reviewSelection(project, listOf(first), manifest, indicator) { choices, existing, _ ->
+                val method = choices.single().methods.mapNotNull { it.selector }.single { it.methodName == "b" }
+                assertTrue("The legacy name is already covered", ControllerApiManifest.covers(existing.single(), method))
+                listOf(method)
+            }
+            assertFalse(duplicate!!.written)
+            assertEquals(listOf("demo.Demo#b"), Files.readAllLines(manifest))
+            val stale = runCatching {
+                append.reviewSelection(project, listOf(update), manifest, indicator) { choices, _, _ ->
+                    val vf = root.findFileByRelativePath("demo/Demo.java")!!
+                    val document = FileDocumentManager.getInstance().getDocument(vf)!!
+                    WriteCommandAction.runWriteCommandAction(project) {
+                        document.insertString(document.text.lastIndexOf('}'),
+                            "@GetMapping(\"/later\") public int later() { return 1; }\n")
+                        PsiDocumentManager.getInstance(project).commitDocument(document)
+                    }
+                    choices.single().methods.mapNotNull { it.selector }
+                }
+            }
+            assertEquals("Workspace changed. Reopen the Git preview.", stale.exceptionOrNull()?.message)
+            assertEquals(listOf("demo.Demo#b"), Files.readAllLines(manifest))
+            val workspace = ListedApiEndpointResolver(project)
+            assertTrue(workspace.resolve(listOf(ControllerSelector("demo.Demo", 1))).endpoints.any { it.path == "/later" })
+            assertEquals(listOf("/b"), workspace.resolve(saved.selectors).endpoints.map { it.path })
         } finally {
             manager.directoryMappings = previous
             PsiTestUtil.removeSourceRoot(module, root)

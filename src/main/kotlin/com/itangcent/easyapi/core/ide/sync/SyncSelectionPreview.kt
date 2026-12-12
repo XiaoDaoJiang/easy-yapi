@@ -108,19 +108,26 @@ internal suspend fun resolveSyncChoices(
 ): List<SyncControllerChoice> {
     val resolution = ListedApiEndpointResolver(project).resolve(selectors, indicator)
     resolution.errors.forEach { project.console.warn(it.message) }
-    return resolution.endpoints.groupBy { it.sourceClass }.mapNotNull { (owner, endpoints) ->
+    return syncChoicesForEndpoints(resolution.endpoints, indicator)
+}
+
+/** Groups the already resolved routes into exact method choices for the sync-list preview. */
+internal suspend fun syncChoicesForEndpoints(
+    endpoints: List<ApiEndpoint>,
+    indicator: ProgressIndicator
+): List<SyncControllerChoice> =
+    endpoints.groupBy { it.sourceClass }.mapNotNull { (owner, controllerRoutes) ->
         indicator.checkCanceled()
         if (owner == null) return@mapNotNull null
         val name = read { owner.qualifiedName } ?: return@mapNotNull null
         val methods = linkedMapOf<ControllerMethodSelector?, MutableList<ApiEndpoint>>()
-        for ((source, routes) in endpoints.groupBy { it.sourceMethod }) {
+        for ((source, routes) in controllerRoutes.groupBy { it.sourceMethod }) {
             indicator.checkCanceled()
             val method = if (source != null) read { exactSelector(owner, name, source) } else null
             methods.getOrPut(method) { mutableListOf() }.addAll(routes)
         }
         SyncControllerChoice(methods.map { (method, routes) -> SyncMethodChoice(method, routes) }, name)
     }.sortedBy { it.className }
-}
 
 /** @requires ReadAction context */
 private suspend fun exactSelector(owner: PsiClass, name: String, source: PsiMethod): ControllerMethodSelector? {

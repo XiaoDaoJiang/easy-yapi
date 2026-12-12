@@ -148,15 +148,7 @@ class AddCurrentApiToSyncListAction : AnAction() {
             } else null
         }
         blockedReason()?.let { return NotificationUtils.notifyWarning(project, TITLE, it) }
-        val manifestText = when {
-            Files.notExists(path, NOFOLLOW_LINKS) -> ""
-            Files.isRegularFile(path, NOFOLLOW_LINKS) -> Files.readString(path)
-            else -> return NotificationUtils.notifyWarning(project, TITLE, "Manifest target is not a regular file: $path")
-        }
-        val existing = ControllerApiManifest.parse(manifestText)
-        if (existing.errors.isNotEmpty()) {
-            return NotificationUtils.notifyWarning(project, TITLE, existing.errors.joinToString("\n") { "Line ${it.lineNumber}: ${it.message}" })
-        }
+        val existing = readSyncListForPreview(project, path, TITLE) ?: return
         val selectors = when (selection) {
             is ProjectApiSelection -> collectProjectSyncSelectors(project, selection.roots, indicator)
             is EditorApiSelection -> read {
@@ -196,7 +188,7 @@ class AddCurrentApiToSyncListAction : AnAction() {
         blockedReason()?.let { return NotificationUtils.notifyWarning(project, TITLE, it) }
         if (choices.isEmpty()) return NotificationUtils.notifyWarning(project, TITLE, "No APIs in the selected scope.")
         val aliases = read { existingMethodAliases(project, choices) }
-        val covered = existing.selectors.map { it.withMethodAlias(aliases) }
+        val covered = existing.map { it.withMethodAlias(aliases) }
         val selected = swing { if (project.isDisposed) null else choose(choices, covered) }
         if (selected.isNullOrEmpty()) {
             project.console.info("Sync list preview closed without selecting APIs")
@@ -242,4 +234,20 @@ class AddCurrentApiToSyncListAction : AnAction() {
     }
 
     private class AppendBlocked(val reason: String) : RuntimeException(reason)
+}
+
+/** @requires Background context */
+internal fun readSyncListForPreview(project: Project, path: Path, title: String): List<ControllerApiSelector>? {
+    val content = when {
+        Files.notExists(path, NOFOLLOW_LINKS) -> ""
+        Files.isRegularFile(path, NOFOLLOW_LINKS) -> Files.readString(path)
+        else -> {
+            NotificationUtils.notifyWarning(project, title, "Manifest target is not a regular file: $path")
+            return null
+        }
+    }
+    val parsed = ControllerApiManifest.parse(content)
+    if (parsed.errors.isEmpty()) return parsed.selectors
+    NotificationUtils.notifyWarning(project, title, parsed.errors.joinToString("\n") { "Line ${it.lineNumber}: ${it.message}" })
+    return null
 }
