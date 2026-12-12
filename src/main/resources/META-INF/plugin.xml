@@ -230,8 +230,8 @@
             </action>
             <action id="com.itangcent.idea.easy_api.actions.AddCurrentApiToSyncListAction"
                     class="com.itangcent.easyapi.core.ide.action.AddCurrentApiToSyncListAction"
-                    text="Add Current API to Sync List"
-                    description="Append the controller or endpoint methods selected in the editor to the sync list"/>
+                    text="Add Selected APIs to Sync List..."
+                    description="Review APIs from the editor or selected project files and folders before adding them to the sync list"/>
             <action id="com.itangcent.idea.easy_api.actions.AppendLocalChangesToSyncListAction"
                     class="com.itangcent.easyapi.core.ide.action.AppendLocalChangesToSyncListAction"
                     text="Append Local Changes to Sync List"

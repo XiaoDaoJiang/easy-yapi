@@ -12,6 +12,16 @@ import java.nio.file.Path
 class ControllerApiManifestTest {
 
     @Test
+    fun `append skips a unique legacy method and preserves its original spelling`() {
+        val manifest = temporaryManifest("com.acme.C#find\ncom.acme.C#search\n")
+        val aliases = mapOf(("com.acme.C" to "find") to ControllerMethodSelector("com.acme.C", "find", listOf("int"), 1))
+        val result = ControllerApiManifest.append(manifest,
+            listOf(methodCandidate("com.acme.C", "find", "int"), methodCandidate("com.acme.C", "search", "int")), aliases)
+        assertEquals(listOf("com.acme.C#search(int)"), result.appendedSelectors)
+        assertEquals("com.acme.C#find\ncom.acme.C#search\ncom.acme.C#search(int)\n", Files.readString(manifest))
+    }
+
+    @Test
     fun `creates a missing manifest with formatted candidates`() {
         val manifest = temporaryManifest()
 

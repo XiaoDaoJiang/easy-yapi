@@ -39,12 +39,12 @@ class AddCurrentApiToSyncListActionTest : EasyApiLightCodeInsightFixtureTestCase
 
     override fun tearDown() = runInEdtAndWait { super.tearDown() }
 
-    fun testActionIsOnlyVisibleInEditorPopupEvenWithAnActiveEditor() = runInEdtAndWait {
+    fun testActionIsVisibleInEditorAndProjectViewButNotGenerateMenu() = runInEdtAndWait {
         val data = mapOf(
             CommonDataKeys.PROJECT.name to project,
             CommonDataKeys.EDITOR.name to myFixture.editor,
             CommonDataKeys.PSI_FILE.name to selection.file,
-            CommonDataKeys.VIRTUAL_FILE.name to selection.file.virtualFile
+            CommonDataKeys.VIRTUAL_FILE_ARRAY.name to arrayOf(selection.file.virtualFile)
         )
         val action = AddCurrentApiToSyncListAction()
         fun presentation(place: String): Presentation {
@@ -54,7 +54,7 @@ class AddCurrentApiToSyncListActionTest : EasyApiLightCodeInsightFixtureTestCase
         }
 
         assertTrue("Editor popup should offer the current endpoint", presentation(ActionPlaces.EDITOR_POPUP).isEnabledAndVisible)
-        assertFalse("Project tree should only offer its own sync actions", presentation(ActionPlaces.PROJECT_VIEW_POPUP).isVisible)
+        assertTrue("Project tree should offer the same action", presentation(ActionPlaces.PROJECT_VIEW_POPUP).isEnabledAndVisible)
         assertFalse("Generate menu should not offer the editor action", presentation("Generate").isVisible)
     }
 
@@ -63,7 +63,7 @@ class AddCurrentApiToSyncListActionTest : EasyApiLightCodeInsightFixtureTestCase
         runInEdtAndWait {
             project.messageBus.connect(testRootDisposable).subscribe(Notifications.TOPIC, object : Notifications {
                 override fun notify(notification: Notification) {
-                    if (notification.title == "Add Current API to Sync List") notifications += notification
+                    if (notification.title == "Add Selected APIs to Sync List") notifications += notification
                 }
             })
         }
@@ -72,7 +72,10 @@ class AddCurrentApiToSyncListActionTest : EasyApiLightCodeInsightFixtureTestCase
         try {
             val action = AddCurrentApiToSyncListAction()
             repeat(2) {
-                action.appendCurrentApiSelection(project, selection, path, EmptyProgressIndicator())
+                action.appendSelection(project, selection, path, EmptyProgressIndicator()) { choices, existing ->
+                    assertEquals(it, existing.size)
+                    choices.single().methods.mapNotNull { method -> method.selector }
+                }
             }
             assertEquals(listOf("example.CaretSyncController#find(int)"), Files.readAllLines(path))
             runInEdtAndWait {
@@ -107,11 +110,68 @@ class AddCurrentApiToSyncListActionTest : EasyApiLightCodeInsightFixtureTestCase
             runInEdtAndWait {
                 WriteCommandAction.runWriteCommandAction(project) { doc.setText("# pending editor changes\n") }
             }
-            AddCurrentApiToSyncListAction().appendCurrentApiSelection(project, selection, path, EmptyProgressIndicator())
+            AddCurrentApiToSyncListAction().appendSelection(project, selection, path, EmptyProgressIndicator()) { _, _ ->
+                error("An unsaved manifest must be handled before opening the preview")
+            }
             assertEquals("", Files.readString(path))
             assertEquals("# pending editor changes\n", readSync { doc.text })
         } finally {
             runInEdtAndWait { manager.saveDocument(doc) }
+            Files.deleteIfExists(path)
+        }
+    }
+
+    fun testCancelOrEmptyConfirmationDoesNotCreateManifest() = runTest {
+        waitForClass("example.CaretSyncController")
+        val dir = Files.createTempDirectory("easyapi-cancel")
+        val path = dir.resolve("sync-apis.txt")
+        try {
+            val action = AddCurrentApiToSyncListAction()
+            for (cancel in listOf(true, false)) {
+                var shown = false
+                action.appendSelection(project, selection, path, EmptyProgressIndicator()) { rows, _ ->
+                    assertTrue(rows.single().methods.isNotEmpty())
+                    shown = true
+                    if (cancel) null else emptyList()
+                }
+                assertTrue(shown)
+                assertFalse(Files.exists(path))
+            }
+        } finally {
+            Files.deleteIfExists(path)
+            Files.deleteIfExists(dir)
+        }
+    }
+
+    fun testProjectViewUsesOnlyTheSelectedRootsWithAnotherEditorOpen() = runInEdtAndWait {
+        val other = loadFile("api/Other.java", "package example; class Other {}").virtualFile
+        val data = mapOf(
+            CommonDataKeys.PROJECT.name to project,
+            CommonDataKeys.EDITOR.name to myFixture.editor,
+            CommonDataKeys.PSI_FILE.name to selection.file,
+            CommonDataKeys.VIRTUAL_FILE_ARRAY.name to arrayOf(other)
+        )
+        val event = AnActionEvent.createEvent(DataContext { data[it] }, Presentation(), ActionPlaces.PROJECT_VIEW_POPUP, ActionUiKind.NONE, null)
+        assertEquals(ProjectApiSelection(listOf(other)), AddCurrentApiToSyncListAction().selectionFrom(event))
+    }
+
+    fun testSourceEditWhileReviewingDoesNotWriteStaleSelections() = runTest {
+        waitForClass("example.CaretSyncController")
+        val path = Files.createTempFile("easyapi-stale", ".txt")
+        try {
+            var shown = false
+            val input = ProjectApiSelection(listOf(selection.file.virtualFile))
+            AddCurrentApiToSyncListAction().appendSelection(project, input, path, EmptyProgressIndicator()) { choices, _ ->
+                val controller = requireNotNull(choices.single().whole)
+                shown = true
+                WriteCommandAction.runWriteCommandAction(project) {
+                    selection.document.insertString(0, "// edited while the preview was open\n")
+                }
+                listOf(controller)
+            }
+            assertTrue(shown)
+            assertEquals("", Files.readString(path))
+        } finally {
             Files.deleteIfExists(path)
         }
     }

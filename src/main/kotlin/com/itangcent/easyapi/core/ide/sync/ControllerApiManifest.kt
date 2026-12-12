@@ -24,6 +24,14 @@ internal data class ControllerMethodSelector(
     override val lineNumber: Int
 ) : ControllerApiSelector
 
+/** Expands a legacy method name only when project PSI identified its unique declaration. */
+internal fun ControllerApiSelector.withMethodAlias(
+    aliases: Map<Pair<String, String>, ControllerMethodSelector>
+): ControllerApiSelector {
+    if (this !is ControllerMethodSelector || parameterTypeNames != null) return this
+    return aliases[className to methodName]?.copy(lineNumber = lineNumber) ?: this
+}
+
 internal data class ManifestParseError(
     val lineNumber: Int,
     val message: String
@@ -72,6 +80,7 @@ internal object ControllerApiManifest {
     fun append(
         path: Path,
         candidates: Collection<ChangedApiCandidate>,
+        aliases: Map<Pair<String, String>, ControllerMethodSelector> = emptyMap(),
         beforeWrite: () -> Unit = {}
     ): ManifestAppendResult {
         if (candidates.isEmpty()) return ManifestAppendResult()
@@ -85,7 +94,7 @@ internal object ControllerApiManifest {
         val existing = parse(existingContent)
         if (existing.errors.isNotEmpty()) return ManifestAppendResult(errors = existing.errors)
 
-        val missing = mergeCandidates(existing.selectors, candidates.map { it.selector })
+        val missing = mergeCandidates(existing.selectors.map { it.withMethodAlias(aliases) }, candidates.map { it.selector })
         if (missing.isEmpty()) return ManifestAppendResult()
 
         val lines = missing.map(::format)
@@ -104,7 +113,7 @@ internal object ControllerApiManifest {
             selectors.filterIsInstance<ControllerSelector>().firstOrNull()?.let(::listOf)
                 ?: selectors.distinctBy(::selectorKey)
         }
-        return incoming.filterNot { candidate -> existing.any { it.covers(candidate) } }
+        return incoming.filterNot { candidate -> existing.any { covers(it, candidate) } }
     }
 
     internal fun format(selector: ControllerApiSelector): String = when (selector) {
@@ -118,13 +127,13 @@ internal object ControllerApiManifest {
         is ControllerMethodSelector -> listOf(selector.className, selector.methodName, selector.parameterTypeNames)
     }
 
-    private fun ControllerApiSelector.covers(candidate: ControllerApiSelector): Boolean = when {
-        className != candidate.className -> false
-        this is ControllerSelector -> true
-        this !is ControllerMethodSelector -> false
+    internal fun covers(existing: ControllerApiSelector, candidate: ControllerApiSelector): Boolean = when {
+        existing.className != candidate.className -> false
+        existing is ControllerSelector -> true
+        existing !is ControllerMethodSelector -> false
         candidate !is ControllerMethodSelector -> false
-        else -> methodName == candidate.methodName &&
-            parameterTypeNames == candidate.parameterTypeNames
+        else -> existing.methodName == candidate.methodName &&
+            existing.parameterTypeNames == candidate.parameterTypeNames
     }
 
     private fun parseLine(line: String, lineNumber: Int): Result<ControllerApiSelector> = runCatching {

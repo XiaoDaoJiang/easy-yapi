@@ -11,7 +11,7 @@ This guide walks through the most common EasyYapi workflows — installation, fi
 1. [Install](#install)
 2. [First Export](#first-export)
 3. [Sync Changed APIs](#sync-changed-apis)
-4. [Add the current API to the sync list](#add-the-current-api-to-the-sync-list)
+4. [Add selected APIs to the sync list](#add-selected-apis-to-the-sync-list)
 5. [Append Local Changes to Sync List](#append-local-changes-to-sync-list)
 6. [Sync Listed APIs](#sync-listed-apis)
 7. [API Explorer](#api-explorer)
@@ -80,11 +80,11 @@ The initial implementation intentionally ignores non-Controller files, imports, 
 
 ---
 
-## Add the current API to the sync list
+## Add selected APIs to the sync list
 
-In a Java editor, place the caret in an endpoint method, right-click, and choose **EasyApi → Sync APIs → Add Current API to Sync List**. Select text across several methods to add them together. To include the entire controller, place the caret on its class name or class annotation.
+In the editor, place the caret in an endpoint method or on a controller declaration, or select text across methods. In the Project view, select one or more source files or folders. Right-click and choose **EasyApi → Sync APIs → Add Selected APIs to Sync List...**. Folders include controllers in their subfolders.
 
-The action appends method signatures or a controller wildcard to `.easyapi/sync/sync-apis.txt`. Use **Open Sync List** in the notification to inspect the entries. When you are ready to export, choose **Sync APIs → Sync Listed APIs...**.
+Review the routes grouped by controller. Selecting a method includes all of its routes. The whole-controller option also includes future methods. Clearing a method switches that controller to individual signatures. The preview marks entries already covered by the list. Confirm with **Add to Sync List** to append your selection to `.easyapi/sync/sync-apis.txt`. Use **Open Sync List** in the notification to inspect it, then **Sync Listed APIs...** when ready to export.
 
 ## Append Local Changes to Sync List
 
