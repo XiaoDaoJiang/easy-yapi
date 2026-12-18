@@ -25,8 +25,8 @@ val pluginBaseVersion = providers.gradleProperty("pluginBaseVersion").get()
 version = "$pluginBaseVersion.${pluginSinceBuild.get()}.${pluginUntilBuild ?: "0"}"
 
 changelog {
-    // version is "3.2.3.<since>.<until>"; changelog uses semver "3.2.3"
-    version.set(project.version.toString().split(".").take(3).joinToString("."))
+    version.set(pluginBaseVersion)
+    headerParserRegex.set("""\d+\.\d+\.\d+(?:\.\d+)?""".toRegex())
 }
 
 repositories {
@@ -196,7 +196,7 @@ intellijPlatform {
         description = file("src/main/resources/pluginDescription.html").readText()
         changeNotes = provider {
             changelog.renderItem(
-                changelog.getLatest(),
+                changelog.getOrNull(pluginBaseVersion) ?: changelog.getLatest(),
                 org.jetbrains.changelog.Changelog.OutputType.HTML
             )
         }

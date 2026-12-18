@@ -11,11 +11,11 @@ echo "Last version: ${last_version}"
 
 release_date=$(date +"%Y-%m-%d")
 
-IFS='.' read -r major minor patch <<< "$last_version"
-if [[ -z "$major" || -z "$minor" || -z "$patch" ]]; then
-    echo "Error: Could not parse version from build.gradle.kts"
+if [[ ! "$last_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+    echo "Error: Could not parse pluginBaseVersion from gradle.properties"
     exit 1
 fi
+IFS='.' read -r major minor patch revision <<< "$last_version"
 
 if [[ "${patch}" == "9" ]]; then
     patch=0
