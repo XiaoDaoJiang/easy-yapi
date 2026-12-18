@@ -78,12 +78,19 @@ class IntelliJHttpClient(
                 }
             }
             val code = conn.responseCode
-            val input = if (code in 200..299) conn.inputStream else conn.errorStream
+            // HttpRequests negotiates gzip and decodes it on the request stream.
+            val input = if (code in 200..299) req.inputStream else conn.errorStream
             val headers = conn.headerFields.filterKeys { it != null }.mapValues { (_, v) -> v }
             val contentType = headers.entries
                 .firstOrNull { it.key?.equals("Content-Type", ignoreCase = true) == true }
                 ?.value?.firstOrNull()
-            val responseBody = ResponseBodyReader.read(input, contentType, conn.contentLengthLong)
+            // The wire length cannot bound a decompressed binary in memory.
+            val length = if (code in 200..299 && conn.contentEncoding.equals("gzip", ignoreCase = true)) {
+                -1L
+            } else {
+                conn.contentLengthLong
+            }
+            val responseBody = ResponseBodyReader.read(input, contentType, length)
             HttpResponse(
                 code = code,
                 headers = headers,
