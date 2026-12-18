@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.2.9.1] - 2026-12-18
+
+### Added
+- Select APIs from the editor and project tree (#9).
+- Select API methods from Git history (#10).
+
+---
+
 ## [3.2.9] - 2026-12-12
 
 ### Added
