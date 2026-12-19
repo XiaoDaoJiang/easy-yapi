@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.3.0] - 2026-12-19
+
+### Added
+- Preview API changes from a branch's merge base, a selected Git Log commit, or the last N first-parent commits to HEAD.
+- Show a warning when uncommitted changes or unsaved edits may affect endpoint definitions in the current workspace.
+
+### Fixed
+- Keep Git and local API previews open when generated methods have no source range.
+- Decode gzip responses in the Default HTTP client.
+
+---
+
 ## [3.2.9.1] - 2026-12-18
 
 ### Added
