@@ -74,7 +74,8 @@ internal class ChangedApiCandidateResolver(private val project: Project) {
                         )
                     }
                     psiClass.methods.mapNotNull { method ->
-                        if (changedRanges.none(method.textRange::intersects)) return@mapNotNull null
+                        val range = method.textRange ?: return@mapNotNull null
+                        if (changedRanges.none(range::intersects)) return@mapNotNull null
                         ChangedApiCandidate(
                             ControllerMethodSelector(
                                 className,
@@ -113,7 +114,8 @@ internal class ChangedApiCandidateResolver(private val project: Project) {
                             )
                         }
                         oldClass.methods.mapNotNull { oldMethod ->
-                            if (deletedRanges.none(oldMethod.textRange::intersects)) return@mapNotNull null
+                            val range = oldMethod.textRange ?: return@mapNotNull null
+                            if (deletedRanges.none(range::intersects)) return@mapNotNull null
                             val parameterTypes = oldMethod.parameterList.parameters.map { it.type.canonicalText }
                             val currentMethod = currentClass.findMethodsByName(oldMethod.name, false).singleOrNull { method ->
                                 method.parameterList.parameters.map { it.type.canonicalText } == parameterTypes
@@ -194,7 +196,10 @@ internal class ChangedApiCandidateResolver(private val project: Project) {
             psiClass.nameIdentifier,
             psiClass.extendsList,
             psiClass.implementsList
-        ).any { element -> ranges.any(element.textRange::intersects) }
+        ).any { element ->
+            val range = element.textRange ?: return@any false
+            ranges.any(range::intersects)
+        }
 
     private fun com.intellij.diff.fragments.DiffFragment.toRange1(baseOffset: Int): TextRange? =
         if (startOffset1 == endOffset1) null else TextRange(baseOffset + startOffset1, baseOffset + endOffset1)

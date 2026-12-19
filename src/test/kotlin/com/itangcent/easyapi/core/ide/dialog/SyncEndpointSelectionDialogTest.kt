@@ -2,6 +2,7 @@ package com.itangcent.easyapi.core.ide.dialog
 
 import com.intellij.ui.treeStructure.treetable.TreeTable
 import com.itangcent.easyapi.core.ide.sync.ControllerMethodSelector
+import com.itangcent.easyapi.core.ide.sync.GitWorkspaceStatus
 import com.itangcent.easyapi.core.ide.sync.SyncControllerChoice
 import com.itangcent.easyapi.core.ide.sync.SyncMethodChoice
 import com.itangcent.easyapi.testFramework.ApiFixtures.createEndpoint
@@ -27,6 +28,7 @@ class SyncEndpointSelectionDialogTest : EasyApiLightCodeInsightFixtureTestCase()
             val scopeLabel = components.filterIsInstance<JLabel>().single { it.text == context.scope }
             assertEquals("<html>/work/A&amp;B @ a123456<br>/work/&lt;B&gt; @ b234567</html>", scopeLabel.toolTipText)
             assertTrue("Endpoints from current workspace" in labels)
+            assertFalse(labels.any { it.orEmpty().contains("Uncommitted changes") })
             assertTrue("0 of 0 methods selected" in labels)
             val toggle = components.filterIsInstance<JToggleButton>().single { it.text == "Skipped (2)" }
             val reasons = components.filterIsInstance<JTextArea>().single { it.text == warnings.joinToString("\n") }
@@ -50,10 +52,13 @@ class SyncEndpointSelectionDialogTest : EasyApiLightCodeInsightFixtureTestCase()
             SyncMethodChoice(refund, listOf(createEndpoint(path = "/refund")))
         ), list.className)
         val dialog = SyncEndpointSelectionDialog(project, SyncEndpointTreeModel(listOf(group), emptyList()),
-            SyncSelectionContext("2 selected commits", emptyList()))
+            SyncSelectionContext("2 selected commits", emptyList(), workspaceStatus = GitWorkspaceStatus.MODIFIED))
         try {
             dialog.search.text = "/refund"
             val components = dialog.previewPanel.descendants()
+            assertTrue(components.filterIsInstance<JLabel>().any {
+                it.text == "Uncommitted changes detected. Endpoint definitions may differ from HEAD." && it.isVisible
+            })
             assertTrue(components.filterIsInstance<JLabel>().any { it.text == "2 of 2 methods selected (1 hidden)" })
             assertFalse(components.filterIsInstance<JToggleButton>().any { it.text.orEmpty().startsWith("Skipped") })
             clickCheckbox(dialog.table, 0)

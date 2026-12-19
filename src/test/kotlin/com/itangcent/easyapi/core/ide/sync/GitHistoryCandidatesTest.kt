@@ -9,16 +9,128 @@ import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsDirectoryMapping
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.augment.PsiAugmentProvider
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.vcs.log.CommitId
 import com.intellij.vcs.log.impl.HashImpl
 import com.itangcent.easyapi.core.export.path
 import com.itangcent.easyapi.core.ide.action.AppendGitCommitsToSyncListAction
+import com.itangcent.easyapi.core.ide.action.CompareCommitToHeadForSyncListAction
 import com.itangcent.easyapi.core.ide.action.CompareGitRevisionsForSyncListAction
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
+import java.io.File
 import java.nio.file.Files
 
 class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
+    private fun File.git(vararg args: String): String {
+        val process = ProcessBuilder(listOf("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgsign=false") + args).directory(this).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().use { it.readText() }
+        check(process.waitFor() == 0) { output }
+        return output.trim()
+    }
+
+    fun testPreviewDetectsUntrackedUnstagedAndStagedChangesButIgnoresExcludedFiles() = runTest {
+        val repo = Files.createTempDirectory("git-preview-status").toFile()
+        try {
+            repo.git("init")
+            repo.resolve(".gitignore").writeText("ignored.txt\n")
+            val file = repo.resolve("Api.java").apply { writeText("class Api {}") }
+            repo.git("add", ".")
+            repo.git("commit", "-m", "base")
+            repo.resolve("ignored.txt").writeText("ignored")
+            val root = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(repo)!!
+            val history = GitHeadHistory(project, root)
+            assertEquals(GitWorkspaceStatus.CLEAN, history.workspaceStatus())
+            val extra = repo.resolve("Extra.java").apply { writeText("class Extra {}") }
+            assertEquals(GitWorkspaceStatus.MODIFIED, history.workspaceStatus())
+            check(extra.delete())
+            file.writeText("class Api { int id; }")
+            assertEquals(GitWorkspaceStatus.MODIFIED, history.workspaceStatus())
+            repo.git("add", "Api.java")
+            assertEquals(GitWorkspaceStatus.MODIFIED, history.workspaceStatus())
+        } finally {
+            repo.deleteRecursively()
+        }
+    }
+
+    fun testUnsavedEditWarnsEvenWhenGitReportsClean() = runTest {
+        val repo = Files.createTempDirectory("git-preview-editor").toFile()
+        val vcs = ProjectLevelVcsManager.getInstance(project)
+        val previous = vcs.directoryMappings.toList()
+        try {
+            repo.git("init")
+            val file = repo.resolve("Api.java").apply { writeText("class Api {}") }
+            repo.git("add", "Api.java")
+            repo.git("commit", "-m", "base")
+            val root = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(repo)!!
+            vcs.directoryMappings = previous + VcsDirectoryMapping(root.path, "Git")
+            val head = CommitId(HashImpl.build(repo.git("rev-parse", "HEAD")), root)
+            val document = FileDocumentManager.getInstance().getDocument(
+                LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)!!
+            )!!
+            val states = mutableListOf<GitWorkspaceStatus>()
+            suspend fun preview() {
+                CompareGitRevisionsForSyncListAction().reviewSelection(
+                    project, listOf(head, head), repo.toPath().resolve("sync-apis.txt"), EmptyProgressIndicator()
+                ) { _, _, context ->
+                    states.add(context.workspaceStatus)
+                    null
+                }
+            }
+            preview()
+            WriteCommandAction.runWriteCommandAction(project) { document.setText("class Api { int id; }") }
+            assertEquals("", repo.git("status", "--porcelain"))
+            preview()
+            assertEquals(listOf(GitWorkspaceStatus.CLEAN, GitWorkspaceStatus.MODIFIED), states)
+        } finally {
+            vcs.directoryMappings = previous
+            repo.deleteRecursively()
+        }
+    }
+
+    fun testQuickComparisonsPinHeadAndExcludeUnrelatedMainChanges() = runTest {
+        val repo = Files.createTempDirectory("git-sync-range").toFile()
+        try {
+            fun git(vararg args: String) = repo.git(*args)
+            git("init", "-b", "main")
+            git("commit", "--allow-empty", "-m", "base")
+            val base = git("rev-parse", "HEAD")
+            git("branch", "feature")
+            git("commit", "--allow-empty", "-m", "unrelated")
+            git("update-ref", "refs/remotes/origin/main", "HEAD")
+            git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+            git("branch", "release/HEAD")
+            git("checkout", "feature")
+            git("commit", "--allow-empty", "-m", "first")
+            val first = git("rev-parse", "HEAD")
+            git("commit", "--allow-empty", "-m", "second")
+            val head = git("rev-parse", "HEAD")
+            val root = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(repo)!!
+            val history = GitHeadHistory(project, root)
+            fun id(hash: String) = CommitId(HashImpl.build(hash), root)
+            val branches = history.branches()
+            assertEquals("origin/main", branches.keys.first())
+            assertEquals("refs/heads/main", branches["main"])
+            assertFalse("origin/HEAD" in branches)
+            assertEquals("refs/heads/release/HEAD", branches["release/HEAD"])
+            val branch = GitHeadRange.Branch(branches.getValue("origin/main"), "origin/main")
+            assertEquals(listOf(id(base), id(head)), history.resolve(branch))
+            assertEquals(listOf(id(first), id(head)), history.resolve(GitHeadRange.Recent(1)))
+            assertEquals(listOf(id(base), id(head)), history.resolve(GitHeadRange.Recent(2)))
+            assertEquals(listOf(id(first), id(head)), history.resolve(GitHeadRange.Since(id(first).hash)))
+            assertTrue(runCatching { history.resolve(GitHeadRange.Recent(3)) }.isFailure)
+            assertTrue(runCatching { GitHeadRange.Recent(0) }.isFailure)
+            assertTrue(runCatching { GitHeadRange.Branch("--help", "unknown") }.isFailure)
+            git("merge", "--no-ff", "-m", "merge main", "main")
+            val merge = id(git("rev-parse", "HEAD"))
+            assertEquals(listOf(id(head), merge), history.resolve(GitHeadRange.Recent(1)))
+            assertEquals(listOf(id(git("rev-parse", "main")), merge), history.resolve(branch))
+        } finally {
+            repo.deleteRecursively()
+        }
+    }
+
     fun testSelectedCommitsSurviveRevertWhileSnapshotDiffIsEmpty() = runTest {
         val repo = Files.createTempDirectory("git-history-sync").toFile()
         // Keep the Spring fixtures on this physical module source root so Java package lookup is realistic.
@@ -28,13 +140,7 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
                 .removePrefix("package ").removeSuffix(";").replace('.', '/')
             repo.resolve("$packagePath/$annotation.java").apply { parentFile.mkdirs(); writeText(source) }
         }
-        fun git(vararg args: String): String {
-            val process = ProcessBuilder(listOf("git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                "-c", "commit.gpgsign=false") + args).directory(repo).redirectErrorStream(true).start()
-            val output = process.inputStream.bufferedReader().use { it.readText() }
-            check(process.waitFor() == 0) { output }
-            return output.trim()
-        }
+        fun git(vararg args: String) = repo.git(*args)
         git("init")
         val file = repo.resolve("demo/Demo.java")
         file.parentFile.mkdirs()
@@ -67,7 +173,8 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
             val actions = ActionManager.getInstance()
             val menu = actions.getAction("Vcs.Log.ContextMenu") as DefaultActionGroup
             val registered = menu.getChildren(null).mapNotNull(actions::getId)
-            assertTrue(registered.containsAll(listOf("EasyApi.AppendGitCommitsToSyncList", "EasyApi.CompareGitRevisionsForSyncList")))
+            assertTrue(registered.containsAll(listOf("EasyApi.AppendGitCommitsToSyncList",
+                "EasyApi.CompareGitRevisionsForSyncList", "EasyApi.CompareCommitToHeadForSyncList")))
             fun id(ref: String) = CommitId(HashImpl.build(git("rev-parse", ref)), root)
             val indicator = EmptyProgressIndicator()
             val first = id("HEAD~2")
@@ -77,6 +184,24 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
             val append = AppendGitCommitsToSyncListAction()
             val compare = CompareGitRevisionsForSyncListAction()
             var shown = false
+            val provider = GeneratedMethodProvider("Demo")
+            PsiAugmentProvider.EP_NAME.point.registerExtension(provider, testRootDisposable)
+            val since = GitHeadRange.Since(update.hash)
+            val commits = GitHeadHistory(project, root).resolve(since)
+            CompareCommitToHeadForSyncListAction().reviewSelection(
+                project, commits, manifest, indicator, since.label
+            ) { choices, _, context ->
+                assertEquals(GitWorkspaceStatus.MODIFIED, context.workspaceStatus)
+                assertTrue(provider.augmented)
+                val method = choices.single().methods.single()
+                assertEquals("demo.Demo#a()", ControllerApiManifest.format(method.selector!!))
+                assertEquals("/workspace", method.endpoints.single().path)
+                shown = true
+                null
+            }
+            assertTrue("Generated methods should not prevent the selected-to-HEAD preview", shown)
+            assertFalse(Files.exists(manifest))
+            shown = false
             append.reviewSelection(project, listOf(update, undo), manifest, indicator) { choices, _, context ->
                 assertTrue(context.scope.contains("2"))
                 assertEquals("${root.path} @ ${update.hash.asString()}\n${root.path} @ ${undo.hash.asString()}", context.scopeDetails)

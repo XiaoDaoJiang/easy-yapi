@@ -98,6 +98,16 @@ Recommended workflow: use **EasyYapi → Sync APIs → Append Local Changes to S
 
 ## Append APIs from Git History
 
+The Git range determines which methods appear. The current workspace supplies the endpoint definitions. A warning above the search box indicates uncommitted changes in a selected repository, including staged changes, untracked files and unsaved edits. Review the routes before adding methods. The warning does not change the comparison range.
+
+For a net comparison to the current **HEAD**, choose the shortcut that matches your workflow:
+
+- **Whole feature branch**. Open **EasyYapi → Sync APIs → Preview APIs Since Branch Point...** and choose the base branch. The comparison starts at the current common ancestor (Git merge base). If you merged the base branch into your feature, that ancestor may be newer than the original fork. Remote-tracking branches use local data. Fetch first if you need updated refs.
+- **Since a previous sync**. Right-click one commit in **Git Log** and choose **Compare Selected Commit to HEAD for API Sync List...**. This compares the two snapshots directly. Choose the original fork commit here to pin an exact starting point. The starting commit's own changes are excluded when it is an ancestor of HEAD.
+- **Last few commits**. Open **EasyYapi → Sync APIs → Preview APIs in Last N Commits...** and enter a positive count. Git follows first parents, so a merge counts as one step. The ancestor `HEAD~N` must be available locally.
+
+For projects with multiple Git repositories, the menu shortcuts prompt for a repository. The Git Log shortcut uses the selected commit's repository. All three comparisons ignore uncommitted changes and changes reverted within the range. The preview still resolves endpoints against the current workspace.
+
 In the **Git Log**, right-click one or more commits and choose **Preview Selected Commits for API Sync List...**. This combines changes from each selected commit relative to its first parent. To see the net change between two revisions in one repository, select both and choose **Compare Two Revisions for API Sync List...**, then pick the comparison direction.
 
 The preview shows the selected Git range above a searchable tree of APIs from your current workspace. Hover over the range to see the repository paths and full commit hashes. Expand a controller to review methods and routes. All selectable methods start checked. Filter by controller, method, API name, HTTP verb, or path. While a filter is active, checking a controller or choosing **Select Matches** or **Deselect Matches** affects matching methods only. Selections outside the filter are preserved. Expand **Skipped** to inspect changes that could not be matched.

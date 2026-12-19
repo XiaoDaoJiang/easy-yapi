@@ -1,5 +1,6 @@
 package com.itangcent.easyapi.core.ide.dialog
 
+import com.intellij.icons.AllIcons
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.openapi.util.text.StringUtil
@@ -14,6 +15,7 @@ import com.itangcent.easyapi.core.ide.sync.ControllerApiManifest
 import com.itangcent.easyapi.core.ide.sync.ControllerApiSelector
 import com.itangcent.easyapi.core.ide.sync.ControllerMethodSelector
 import com.itangcent.easyapi.core.ide.sync.ControllerSelector
+import com.itangcent.easyapi.core.ide.sync.GitWorkspaceStatus
 import com.itangcent.easyapi.core.ide.sync.SyncControllerChoice
 import com.itangcent.easyapi.core.ide.sync.SyncMethodChoice
 import java.awt.BorderLayout
@@ -39,7 +41,12 @@ import javax.swing.tree.DefaultTreeModel
 import javax.swing.tree.TreePath
 
 /** Git source of the preview, including full repository and revision details for the scope tooltip. */
-internal data class SyncSelectionContext(val scope: String, val warnings: List<String>, val scopeDetails: String = scope)
+internal data class SyncSelectionContext(
+    val scope: String,
+    val warnings: List<String>,
+    val scopeDetails: String = scope,
+    val workspaceStatus: GitWorkspaceStatus = GitWorkspaceStatus.CLEAN
+)
 
 /** @requires EDT */
 internal fun chooseSyncSelectors(
@@ -87,12 +94,18 @@ internal class SyncEndpointSelectionDialog(
 
     internal val previewPanel = JPanel(BorderLayout(0, 6)).apply {
         val toolbar = JPanel(BorderLayout(8, 4)).apply {
-            if (context != null) add(JPanel(BorderLayout(8, 0)).apply {
+            if (context != null) add(JPanel(BorderLayout(8, 4)).apply {
                 add(JLabel(context.scope).apply {
                     toolTipText = context.scopeDetails.lineSequence()
                         .joinToString("<br>", "<html>", "</html>") { StringUtil.escapeXmlEntities(it) }
                 }, BorderLayout.CENTER)
                 add(JLabel("Endpoints from current workspace"), BorderLayout.EAST)
+                val notice = when (context.workspaceStatus) {
+                    GitWorkspaceStatus.CLEAN -> null
+                    GitWorkspaceStatus.MODIFIED -> "Uncommitted changes detected. Endpoint definitions may differ from HEAD."
+                    GitWorkspaceStatus.UNKNOWN -> "Could not check for uncommitted changes. Verify the endpoint definitions."
+                }
+                if (notice != null) add(JLabel(notice, AllIcons.General.Warning, SwingConstants.LEADING), BorderLayout.SOUTH)
             }, BorderLayout.NORTH)
             add(search, BorderLayout.CENTER)
             add(JPanel(FlowLayout(FlowLayout.TRAILING, 4, 0)).apply {

@@ -1,9 +1,36 @@
 package com.itangcent.easyapi.core.ide.sync
 
+import com.intellij.psi.PsiClass
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiMethod
+import com.intellij.psi.augment.PsiAugmentProvider
+import com.intellij.psi.impl.light.LightMethodBuilder
 import com.itangcent.easyapi.core.internal.threading.read
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
 
+internal class GeneratedMethodProvider(private val className: String) : PsiAugmentProvider() {
+    var augmented = false
+        private set
+
+    override fun <T : PsiElement> getAugments(element: PsiElement, type: Class<T>, nameHint: String?): List<T> {
+        if (element !is PsiClass || element.name != className || type != PsiMethod::class.java) return emptyList()
+        if (nameHint != null && nameHint != "generated") return emptyList()
+        augmented = true
+        return listOf(type.cast(LightMethodBuilder(element.manager, "generated").setContainingClass(element)))
+    }
+}
+
 class GitHistorySymbolsTest : EasyApiLightCodeInsightFixtureTestCase() {
+    fun testChangedSourceMethodSurvivesGeneratedMethodWithoutRange() = runTest {
+        val provider = GeneratedMethodProvider("Api")
+        PsiAugmentProvider.EP_NAME.point.registerExtension(provider, testRootDisposable)
+        val before = "class Api {\n int changed() { return 1; }\n void untouched() {}\n}"
+        val after = before.replace("return 1", "return 2")
+        val symbols = read { GitHistorySymbols(project).changed("Api.java", before, "Api.java", after) }
+        assertTrue(provider.augmented)
+        assertEquals(setOf("Api#changed()"), symbols.map(ControllerApiManifest::format).toSet())
+    }
+
     fun testHistoricalSidesKeepDeletedMethodAndIgnoreUnchangedOverload() = runTest {
         val before = """
             package example;

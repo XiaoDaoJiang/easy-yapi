@@ -10,5 +10,25 @@
                 text="Compare Two Revisions for API Sync List...">
             <add-to-group group-id="Vcs.Log.ContextMenu" anchor="last"/>
         </action>
+        <action id="EasyApi.CompareCommitToHeadForSyncList"
+                class="com.itangcent.easyapi.core.ide.action.CompareCommitToHeadForSyncListAction"
+                text="Compare Selected Commit to HEAD for API Sync List..."
+                description="Preview the net changes after this commit through HEAD">
+            <add-to-group group-id="Vcs.Log.ContextMenu" anchor="last"/>
+        </action>
+        <action id="EasyApi.CompareBranchForSyncList"
+                class="com.itangcent.easyapi.core.ide.action.CompareBranchForSyncListAction"
+                text="Preview APIs Since Branch Point..."
+                description="Compare HEAD with the common ancestor of HEAD and a base branch">
+            <add-to-group group-id="com.itangcent.idea.easy_api.actions.ApiSyncGroup" anchor="before"
+                          relative-to-action="com.itangcent.idea.easy_api.actions.SyncListedApisAction"/>
+        </action>
+        <action id="EasyApi.CompareRecentForSyncList"
+                class="com.itangcent.easyapi.core.ide.action.CompareRecentForSyncListAction"
+                text="Preview APIs in Last N Commits..."
+                description="Compare HEAD with its Nth first-parent ancestor">
+            <add-to-group group-id="com.itangcent.idea.easy_api.actions.ApiSyncGroup" anchor="before"
+                          relative-to-action="com.itangcent.idea.easy_api.actions.SyncListedApisAction"/>
+        </action>
     </actions>
 </idea-plugin>

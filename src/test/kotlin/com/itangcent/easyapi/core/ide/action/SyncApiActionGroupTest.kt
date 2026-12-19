@@ -53,6 +53,8 @@ class SyncApiActionGroupTest : EasyApiLightCodeInsightFixtureTestCase() {
             "com.itangcent.idea.easy_api.actions.SyncChangedApisAction",
             "com.itangcent.idea.easy_api.actions.AddCurrentApiToSyncListAction",
             "com.itangcent.idea.easy_api.actions.AppendLocalChangesToSyncListAction",
+            "EasyApi.CompareBranchForSyncList",
+            "EasyApi.CompareRecentForSyncList",
             "com.itangcent.idea.easy_api.actions.SyncListedApisAction"
         )
         val PARENT_MENU_IDS = listOf(

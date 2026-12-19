@@ -1,5 +1,6 @@
 package com.itangcent.easyapi.core.ide.sync
 
+import com.intellij.psi.augment.PsiAugmentProvider
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
 import com.itangcent.easyapi.testFramework.TestConfigReader
 
@@ -15,6 +16,8 @@ class ChangedApiCandidateResolverTest : EasyApiLightCodeInsightFixtureTestCase()
     override fun createConfigReader() = TestConfigReader.empty(project)
 
     fun testMethodBodyChangeSelectsOnlyChangedMethod() = runTest {
+        val provider = GeneratedMethodProvider("ChangedController")
+        PsiAugmentProvider.EP_NAME.point.registerExtension(provider, testRootDisposable)
         val before = controllerSource("return \"before\";")
         val currentFile = myFixture.configureByText(
             "ChangedController.java",
@@ -25,6 +28,7 @@ class ChangedApiCandidateResolverTest : EasyApiLightCodeInsightFixtureTestCase()
             listOf(ChangedSourceFile(currentFile, before))
         )
 
+        assertTrue(provider.augmented)
         val selector = result.candidates.single().selector as ControllerMethodSelector
         assertEquals("Changed method should be selected", "demo.ChangedController", selector.className)
         assertEquals("Changed method should be selected", "changed", selector.methodName)
@@ -76,6 +80,8 @@ class ChangedApiCandidateResolverTest : EasyApiLightCodeInsightFixtureTestCase()
     }
 
     fun testDeletedMethodBodyLineMapsBackToCurrentMethod() = runTest {
+        val provider = GeneratedMethodProvider("ChangedController")
+        PsiAugmentProvider.EP_NAME.point.registerExtension(provider, testRootDisposable)
         val before = controllerSource(
             "String removed = \"removed\";\n                return \"value\";"
         )
@@ -88,6 +94,7 @@ class ChangedApiCandidateResolverTest : EasyApiLightCodeInsightFixtureTestCase()
             listOf(ChangedSourceFile(currentFile, before))
         )
 
+        assertTrue(provider.augmented)
         val selector = result.candidates.single().selector as ControllerMethodSelector
         assertEquals("Deleted body line should map to the surviving method", "changed", selector.methodName)
     }

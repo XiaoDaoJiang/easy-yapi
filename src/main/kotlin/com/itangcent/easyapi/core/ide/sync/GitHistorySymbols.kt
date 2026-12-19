@@ -46,7 +46,8 @@ internal class GitHistorySymbols(private val project: Project) {
                         add(ControllerSelector(name, 1))
                     } else {
                         owner.methods.filter { method ->
-                            changed.any(method.textRange::intersects) || importsChanged &&
+                            val range = method.textRange ?: return@filter false
+                            changed.any(range::intersects) || importsChanged &&
                                 Triple(method.name, method.parameterList.parameters.map { it.type.canonicalText },
                                     method.returnType?.canonicalText) !in otherSignatures[name].orEmpty()
                         }
