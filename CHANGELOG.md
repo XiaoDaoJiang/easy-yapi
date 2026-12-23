@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.3.1] - 2026-12-23
+
+### Added
+- Preview changed Controller APIs and append selected methods to the sync list with the `easyapi_sync_list` MCP tool.
+- Export OpenAPI YAML to a chosen local path with `easyapi_export`. Use exact method signatures or the saved sync list to select endpoints.
+- Use the `easy-yapi-workflow` skill to prepare API documentation from Git or local changes.
+
+### Changed
+- Show file, class and endpoint progress during Git comparisons. Reuse class lookups and allow cancellation before the preview opens.
+- Simplify the Sync APIs and Git Log menus and group skipped items by reason.
+
+### Fixed
+- Show skipped reasons in the Git preview when the details panel expands. Small groups open in one click.
+
+---
+
 ## [3.3.0] - 2026-12-19
 
 ### Added
