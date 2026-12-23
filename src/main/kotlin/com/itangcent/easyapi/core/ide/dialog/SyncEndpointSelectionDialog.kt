@@ -158,16 +158,33 @@ internal class SyncEndpointSelectionDialog(
             isRootVisible = false
             showsRootHandles = true
             visibleRowCount = 5
+            if (groups.size + warnings.size <= visibleRowCount) {
+                for (row in groups.size - 1 downTo 0) expandRow(row)
+            }
+        }
+        val summary = JLabel(root.children().asSequence().joinToString("  ·  ")).apply {
+            toolTipText = text
+            preferredSize = Dimension(0, preferredSize.height)
         }
         val details = JScrollPane(reasons).apply { isVisible = false }
         val toggle = JToggleButton("Skipped (${warnings.size})", UIManager.getIcon("Tree.collapsedIcon")).apply {
             selectedIcon = UIManager.getIcon("Tree.expandedIcon")
-            addItemListener { details.isVisible = isSelected }
+            addItemListener {
+                details.isVisible = isSelected
+                summary.isVisible = !isSelected
+                // The scroll pane validates its own contents, but its parent must reclaim space from the table.
+                details.parent.revalidate()
+                details.parent.repaint()
+            }
         }
-        add(JPanel(FlowLayout(FlowLayout.LEADING, 6, 0)).apply {
+        val controls = JPanel(FlowLayout(FlowLayout.LEADING, 6, 0)).apply {
             add(toggle)
             val review = warnings.count { it.reason.needsReview }
             if (review > 0) add(JLabel("$review to review", AllIcons.General.Warning, SwingConstants.LEADING))
+        }
+        add(JPanel(BorderLayout(6, 0)).apply {
+            add(controls, BorderLayout.WEST)
+            add(summary, BorderLayout.CENTER)
         }, BorderLayout.NORTH)
         add(details, BorderLayout.CENTER)
     }

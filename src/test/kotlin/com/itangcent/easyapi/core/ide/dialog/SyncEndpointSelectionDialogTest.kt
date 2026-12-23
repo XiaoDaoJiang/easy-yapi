@@ -19,9 +19,52 @@ import javax.swing.JToggleButton
 import javax.swing.SwingUtilities
 
 class SyncEndpointSelectionDialogTest : EasyApiLightCodeInsightFixtureTestCase() {
+    fun testTwoSkippedItemsShowTheirReasonsAndOpenInOneClick() {
+        val warnings = listOf(
+            SkippedItem(SkipReason.UNCHANGED, "package-info.java", "no changed Java declaration"),
+            SkippedItem(SkipReason.NOT_FOUND, "example.Orders#removed()", "method not found")
+        )
+        val method = ControllerMethodSelector("example.Orders", "list", emptyList(), 1)
+        val group = SyncControllerChoice(
+            listOf(SyncMethodChoice(method, listOf(createEndpoint(path = "/orders")))), method.className
+        )
+        val model = SyncEndpointTreeModel(listOf(group), emptyList())
+        val dialog = SyncEndpointSelectionDialog(project, model, SyncSelectionContext("Selected commit", warnings))
+        val panel = dialog.previewPanel
+        panel.addNotify()
+        try {
+            panel.setSize(900, 550)
+            panel.validate()
+            val components = panel.descendants()
+            val toggle = components.filterIsInstance<JToggleButton>().single { it.text == "Skipped (2)" }
+            val tree = components.filterIsInstance<JTree>().single { it !== dialog.table.tree }
+            val scroll = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, tree)
+            val header = components.filterIsInstance<JLabel>().mapNotNull { it.text }
+            assertTrue("Missing reason summary: $header", header.any {
+                it.contains("Class or method not found (1)") && it.contains("No class or method changes (1)")
+            })
+            val fullHeight = dialog.table.parent.height
+            toggle.doClick()
+            panel.validate()
+            assertTrue("Expanded reasons need visible space: ${scroll.size}", scroll.width > 0 && scroll.height > 0)
+            assertTrue(dialog.table.parent.height in 1 until fullHeight)
+            assertEquals("example.Orders#removed(): method not found", tree.getPathForRow(1).lastPathComponent.toString())
+            assertEquals("package-info.java: no changed Java declaration", tree.getPathForRow(3).lastPathComponent.toString())
+            toggle.doClick()
+            panel.validate()
+            assertFalse(scroll.isVisible)
+            assertEquals(fullHeight, dialog.table.parent.height)
+            assertEquals(listOf(method), model.selectedSelectors())
+        } finally {
+            panel.removeNotify()
+            dialog.doCancelAction()
+        }
+    }
+
     fun testGitPreviewShowsScopeAndCanInspectSkippedReasonsWithNoSelectableMethods() {
         val warnings = listOf(
             SkippedItem(SkipReason.UNCHANGED, "package-info.java", "no changed Java declaration"),
+            SkippedItem(SkipReason.UNCHANGED, "Notes.java", "no changed Java declaration"),
             SkippedItem(SkipReason.NOT_FOUND, "example.Orders#removed()", "missing declaration"),
             SkippedItem(SkipReason.NOT_FOUND, "example.Items#removed()", "missing declaration")
         )
@@ -36,7 +79,7 @@ class SyncEndpointSelectionDialogTest : EasyApiLightCodeInsightFixtureTestCase()
             assertTrue("APIs from current workspace" in labels)
             assertFalse(labels.any { it.orEmpty().contains("Uncommitted changes") })
             assertTrue("0/0 methods selected, 0 controllers" in labels)
-            val toggle = components.filterIsInstance<JToggleButton>().single { it.text == "Skipped (3)" }
+            val toggle = components.filterIsInstance<JToggleButton>().single { it.text == "Skipped (4)" }
             assertTrue("2 to review" in labels)
             val reasons = components.filterIsInstance<JTree>().single { it !== dialog.table.tree }
             val details = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, reasons)
@@ -45,7 +88,7 @@ class SyncEndpointSelectionDialogTest : EasyApiLightCodeInsightFixtureTestCase()
             assertTrue(details.isVisible)
             assertEquals(2, reasons.rowCount)
             assertEquals("Class or method not found (2)", reasons.getPathForRow(0).lastPathComponent.toString())
-            assertEquals("No class or method changes (1)", reasons.getPathForRow(1).lastPathComponent.toString())
+            assertEquals("No class or method changes (2)", reasons.getPathForRow(1).lastPathComponent.toString())
             reasons.expandRow(0)
             assertEquals("example.Orders#removed(): missing declaration", reasons.getPathForRow(1).lastPathComponent.toString())
             assertFalse(dialog.isOKActionEnabled)
