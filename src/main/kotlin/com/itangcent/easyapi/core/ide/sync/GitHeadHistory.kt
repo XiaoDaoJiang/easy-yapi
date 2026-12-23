@@ -12,19 +12,19 @@ import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
 
 internal sealed class GitHeadRange(val label: String) {
-    class Branch(val ref: String, name: String) : GitHeadRange("Merge base with $name") {
+    class Branch(val ref: String, name: String) : GitHeadRange("Base branch: $name") {
         init {
             require(ref.startsWith("refs/heads/") || ref.startsWith("refs/remotes/"))
         }
     }
 
-    class Recent(val count: Int) : GitHeadRange(if (count == 1) "Last commit" else "Last $count first-parent commits") {
+    class Recent(val count: Int) : GitHeadRange(if (count == 1) "Last commit" else "Last $count commits") {
         init {
             require(count > 0) { "Enter a positive number of commits." }
         }
     }
 
-    class Since(val hash: Hash) : GitHeadRange("Selected snapshot")
+    class Since(val hash: Hash) : GitHeadRange("Selected commit")
 }
 
 internal enum class GitWorkspaceStatus { CLEAN, MODIFIED, UNKNOWN }

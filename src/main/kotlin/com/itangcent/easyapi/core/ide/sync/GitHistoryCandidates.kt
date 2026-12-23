@@ -18,7 +18,9 @@ import git4idea.commands.Git
 import git4idea.commands.GitCommand
 import git4idea.commands.GitLineHandler
 
-internal data class GitHistoryPreview(val choices: List<SyncControllerChoice>, val warnings: List<String>)
+internal data class SkippedItem(val reason: SkipReason, val target: String, val detail: String)
+
+internal data class GitHistoryPreview(val choices: List<SyncControllerChoice>, val warnings: List<SkippedItem>)
 
 private const val HISTORY_END = 0.50
 private const val MATCHING_END = 0.70
@@ -53,31 +55,39 @@ internal class GitHistoryCandidates(private val project: Project) {
             val (root, className) = entry.key
             indicator.text = "Matching class ${index + 1}/${groups.size} · $className"
             val matches = read {
-                val owner = JavaPsiFacade.getInstance(project).findClasses(className, GlobalSearchScope.projectScope(project))
-                    .singleOrNull()?.takeIf {
-                        ProjectLevelVcsManager.getInstance(project).getVcsRootFor(it.containingFile.virtualFile) == root
-                    }
-                entry.value.associateWith { historical ->
+                val classes = JavaPsiFacade.getInstance(project).findClasses(className, GlobalSearchScope.projectScope(project))
+                val owner = classes.singleOrNull()?.takeIf {
+                    ProjectLevelVcsManager.getInstance(project).getVcsRootFor(it.containingFile.virtualFile) == root
+                }
+                entry.value.mapNotNull { historical ->
                     indicator.checkCanceled()
-                    when {
+                    val methods = if (owner != null && historical is ControllerMethodSelector)
+                        owner.findMethodsByName(historical.methodName, false) else emptyArray()
+                    val match = when {
                         owner == null -> null
                         historical is ControllerSelector -> historical
-                        historical is ControllerMethodSelector -> owner.findMethodsByName(historical.methodName, false)
+                        historical is ControllerMethodSelector -> methods
                             .singleOrNull { it.erasedParameters() == historical.parameterTypeNames }
                             ?.let { method -> historical.copy(parameterTypeNames = method.parameterList.parameters.map { it.type.canonicalText }) }
                         else -> null
                     }
+                    if (match == null) {
+                        val (reason, detail) = when {
+                            classes.size > 1 -> SkipReason.SIGNATURE_MISMATCH to "Multiple classes with this name"
+                            owner == null -> SkipReason.NOT_FOUND to "Class not found"
+                            methods.isEmpty() -> SkipReason.NOT_FOUND to "Method not found"
+                            else -> SkipReason.SIGNATURE_MISMATCH to "No unique match for these parameters"
+                        }
+                        warnings += SkippedItem(reason, ControllerApiManifest.format(historical),
+                            "$detail in ${rootPaths.getValue(root)}")
+                    }
+                    match
                 }
             }
-            for ((historical, selector) in matches) {
-                if (selector == null) {
-                    val label = ControllerApiManifest.format(historical)
-                    warnings += "$label: missing or ambiguous workspace declaration in ${rootPaths.getValue(root)}"
-                    continue
-                }
+            for (selector in matches) {
                 val line = ControllerApiManifest.format(selector)
                 if (ControllerApiManifest.parse(line).errors.isNotEmpty()) {
-                    warnings += "$line: unsupported sync list signature"
+                    warnings += SkippedItem(SkipReason.UNSUPPORTED, line, "unsupported sync list signature")
                     continue
                 }
                 current += selector
@@ -94,8 +104,9 @@ internal class GitHistoryCandidates(private val project: Project) {
         indicator.fraction = SCANNING_END
         val errors = resolution.errors.associateBy { it.selector }
         for (unmatched in selectors - resolution.matchedSelectors) {
-            val reason = errors[unmatched]?.message ?: "no matching current API endpoint"
-            warnings += "${ControllerApiManifest.format(unmatched)}: $reason"
+            val error = errors[unmatched]
+            warnings += SkippedItem(error?.reason ?: SkipReason.NO_MAPPING, ControllerApiManifest.format(unmatched),
+                error?.detail ?: "no matching current API endpoint")
         }
         indicator.checkCanceled()
         return GitHistoryPreview(syncChoicesForEndpoints(resolution.endpoints, indicator), warnings.toList())
@@ -104,8 +115,8 @@ internal class GitHistoryCandidates(private val project: Project) {
     /** @requires Background context */
     internal suspend fun history(
         commits: List<CommitId>, compare: Boolean, indicator: ProgressIndicator
-    ): Pair<Set<Pair<VirtualFile, ControllerApiSelector>>, Set<String>> {
-        val warnings = linkedSetOf<String>()
+    ): Pair<Set<Pair<VirtualFile, ControllerApiSelector>>, Set<SkippedItem>> {
+        val warnings = linkedSetOf<SkippedItem>()
         val symbols = linkedSetOf<Pair<VirtualFile, ControllerApiSelector>>()
         val parser = GitHistorySymbols(project)
         indicator.checkCanceled()
@@ -133,7 +144,7 @@ internal class GitHistoryCandidates(private val project: Project) {
                 val afterText = after?.normalizedContent()
                 indicator.checkCanceled()
                 val selected = read { parser.changed(before?.file?.name, beforeText, after?.file?.name, afterText, indicator) }
-                if (selected.isEmpty()) warnings += "${file.path}: no changed Java declaration"
+                if (selected.isEmpty()) warnings += SkippedItem(SkipReason.UNCHANGED, file.path, "no changed Java declaration")
                 selected.forEach { symbols += root to it }
                 indicator.fraction = HISTORY_END * (completed + (index + 1.0) / files.size) / total
             }

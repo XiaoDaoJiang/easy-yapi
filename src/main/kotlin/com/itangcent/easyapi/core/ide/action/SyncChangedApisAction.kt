@@ -42,6 +42,6 @@ class SyncChangedApisAction : AnAction(), IdeaLog {
     }
 
     private companion object {
-        const val TITLE = "Sync Changed APIs"
+        const val TITLE = "Export Local Changes"
     }
 }

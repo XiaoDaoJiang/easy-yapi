@@ -10,10 +10,10 @@ This guide walks through the most common EasyYapi workflows — installation, fi
 
 1. [Install](#install)
 2. [First Export](#first-export)
-3. [Sync Changed APIs](#sync-changed-apis)
+3. [Export Local Changes](#export-local-changes)
 4. [Add selected APIs to the sync list](#add-selected-apis-to-the-sync-list)
-5. [Append Local Changes to Sync List](#append-local-changes-to-sync-list)
-6. [Sync Listed APIs](#sync-listed-apis)
+5. [From Local Changes](#from-local-changes)
+6. [Export Sync List](#export-sync-list)
 7. [API Explorer](#api-explorer)
 8. [Search](#search)
 9. [Field Conversion](#field-conversion)
@@ -72,9 +72,11 @@ EasyYapi can export API endpoints to YApi, Postman, Markdown, cURL, or IntelliJ 
 
 ---
 
-## Sync Changed APIs
+## Export Local Changes
 
-Invoke **EasyYapi → Sync APIs → Sync Changed APIs...** to inspect Java files in IDEA Local Changes, including unversioned files. EasyYapi selects the changed method when a method body, signature, annotation, or JavaDoc changes; a class-level declaration, annotation, or JavaDoc change selects the whole Controller; a new Controller also selects the whole class. The normal export dialog opens with the generated endpoints so you can review them and choose any enabled channel.
+In **EasyYapi → Sync APIs**, choose **Export Local Changes...** or **Export Sync List...** to open the export dialog. Commands under **Add to Sync List** prepare a list for later export. **From Local Changes** updates the list directly. The other commands let you select methods first.
+
+Invoke **EasyYapi → Sync APIs → Export Local Changes...** to inspect Java files in IDEA Local Changes, including unversioned files. EasyYapi selects the changed method when a method body, signature, annotation, or JavaDoc changes; a class-level declaration, annotation, or JavaDoc change selects the whole Controller; a new Controller also selects the whole class. The normal export dialog opens with the generated endpoints so you can review them and choose any enabled channel.
 
 The initial implementation intentionally ignores non-Controller files, imports, fields, initializer blocks, inner classes, whitespace-only edits, and deleted source files. A deleted line inside a surviving method is accepted only when the previous method maps exactly to the current fully qualified class, method name, and parameter types. Unresolved changes are reported instead of guessed.
 
@@ -82,17 +84,17 @@ The initial implementation intentionally ignores non-Controller files, imports, 
 
 ## Add selected APIs to the sync list
 
-In the editor, place the caret in an endpoint method or on a controller declaration, or select text across methods. In the Project view, select one or more source files or folders. Right-click and choose **EasyApi → Sync APIs → Add Selected APIs to Sync List...**. Folders include controllers in their subfolders.
+In the editor, place the caret in an endpoint method or on a controller declaration, or select text across methods. In the Project view, select one or more source files or folders. Right-click and choose **EasyYapi → Sync APIs → From Selected Code...**. Folders include controllers in their subfolders.
 
 Expand a controller to review individual methods and their routes. Search by controller, interface name, Java method, HTTP verb, or route path. Checking a controller affects its visible methods. Filtering or collapsing the tree preserves your other selections. Selecting a method includes all of its routes.
 
-The preview marks entries already covered by the list. **Add to Sync List** saves the signatures of the methods selected in this preview to `.easyapi/sync/sync-apis.txt`. Use **Open Sync List** in the notification to inspect it, then **Sync Listed APIs...** when ready to export.
+The preview marks entries already covered by the list. **Add to Sync List** saves the signatures of the methods selected in this preview to `.easyapi/sync/sync-apis.txt`. Use **Open Sync List** in the notification to inspect it, then **Export Sync List...** when ready to export.
 
-## Append Local Changes to Sync List
+## From Local Changes
 
-Invoke **EasyYapi → Sync APIs → Append Local Changes to Sync List** to collect the same trusted Java-only Local Changes candidates used by Sync Changed APIs. EasyYapi appends missing selectors to `<project>/.easyapi/sync/sync-apis.txt`; it does not export APIs or open an export confirmation dialog.
+Invoke **EasyYapi → Sync APIs → From Local Changes** to collect the same trusted Java-only Local Changes candidates used by Export Local Changes. EasyYapi appends missing selectors to `<project>/.easyapi/sync/sync-apis.txt`; it does not export APIs or open an export confirmation dialog.
 
-Recommended workflow: use **EasyYapi → Sync APIs → Append Local Changes to Sync List**, inspect/maintain the manifest, then use **EasyYapi → Sync APIs → Sync Listed APIs...**. Both actions are located in the **Sync APIs** submenu. After reviewing or maintaining the manifest, invoke **Sync Listed APIs...** to open the normal export dialog.
+Recommended workflow: use **EasyYapi → Sync APIs → From Local Changes**, inspect/maintain the manifest, then use **EasyYapi → Sync APIs → Export Sync List...**. Both actions are located in the **Sync APIs** submenu. After reviewing or maintaining the manifest, invoke **Export Sync List...** to open the normal export dialog.
 
 ---
 
@@ -104,19 +106,19 @@ The Git range determines which methods appear. The current workspace supplies th
 
 For a net comparison to the current **HEAD**, choose the shortcut that matches your workflow:
 
-- **Whole feature branch**. Open **EasyYapi → Sync APIs → Preview APIs Since Branch Point...** and choose the base branch. The comparison starts at the current common ancestor (Git merge base). If you merged the base branch into your feature, that ancestor may be newer than the original fork. Remote-tracking branches use local data. Fetch first if you need updated refs.
-- **Since a previous sync**. Right-click one commit in **Git Log** and choose **Compare Selected Commit to HEAD for API Sync List...**. This compares the two snapshots directly. Choose the original fork commit here to pin an exact starting point. The starting commit's own changes are excluded when it is an ancestor of HEAD.
-- **Last few commits**. Open **EasyYapi → Sync APIs → Preview APIs in Last N Commits...** and enter a positive count. Git follows first parents, so a merge counts as one step. The ancestor `HEAD~N` must be available locally.
+- **Whole feature branch**. Open **EasyYapi → Sync APIs → From Branch Changes...** and choose the base branch. The comparison starts at the current common ancestor (Git merge base). If you merged the base branch into your feature, that ancestor may be newer than the original fork. Remote-tracking branches use local data. Fetch first if you need updated refs.
+- **Since a previous sync**. Right-click one commit in **Git Log** and choose **Preview APIs Since This Commit...**. This compares the two snapshots directly. Choose the original fork commit here to pin an exact starting point. The starting commit's own changes are excluded when it is an ancestor of HEAD.
+- **Last few commits**. Open **EasyYapi → Sync APIs → From Recent Commits...** and enter a positive count. Git follows first parents, so a merge counts as one step. The ancestor `HEAD~N` must be available locally.
 
 For projects with multiple Git repositories, the menu shortcuts prompt for a repository. The Git Log shortcut uses the selected commit's repository. All three comparisons ignore uncommitted changes and changes reverted within the range. The preview still resolves endpoints against the current workspace.
 
-In the **Git Log**, right-click one or more commits and choose **Preview Selected Commits for API Sync List...**. This combines changes from each selected commit relative to its first parent. To see the net change between two revisions in one repository, select both and choose **Compare Two Revisions for API Sync List...**, then pick the comparison direction.
+In **Git Log**, right-click one commit and choose **Preview APIs in This Commit...** to see only that commit. For several commits, choose **Preview APIs in Selected Commits...**. This combines changes from each selected commit relative to its first parent. To see the net change between two revisions in one repository, select both and choose **Compare APIs Between Commits...**, then pick the comparison direction.
 
-The preview shows the selected Git range above a searchable tree of APIs from your current workspace. Hover over the range to see the repository paths and full commit hashes. Expand a controller to review methods and routes. All selectable methods start checked. Filter by controller, method, API name, HTTP verb, or path. While a filter is active, checking a controller or choosing **Select Matches** or **Deselect Matches** affects matching methods only. Selections outside the filter are preserved. Expand **Skipped** to inspect changes that could not be matched.
+The preview shows the selected Git range above a searchable tree of APIs from your current workspace. Hover over the range to see the repository paths and full commit hashes. Expand a controller to review methods and routes. All selectable methods start checked. Filter by controller, method, API name, HTTP verb, or path. While a filter is active, checking a controller or choosing **Select Matches** or **Deselect Matches** affects matching methods only. Selections outside the filter are preserved. Hover over a controller to see its full name. Expand **Skipped** to see counts by reason, then expand a reason to inspect the affected files and methods. Items to review appear first. This count excludes non-controllers and files without changed declarations. A skipped entry does not necessarily represent a missing API.
 
-Choose **Add to Sync List** to save the checked method signatures to `.easyapi/sync/sync-apis.txt`. Checking an entire controller saves its currently selected methods, so methods added later require another preview. Each selected method includes all its routes. Cancel closes the preview without writing. If the workspace changes, reopen the preview. Run **Sync Listed APIs...** when ready to export.
+Choose **Add to Sync List** to save the checked method signatures to `.easyapi/sync/sync-apis.txt`. Checking an entire controller saves its currently selected methods, so methods added later require another preview. Each selected method includes all its routes. Cancel closes the preview without writing. If the workspace changes, reopen the preview. Run **Export Sync List...** when ready to export.
 
-## Sync Listed APIs
+## Export Sync List
 
 Create the UTF-8 file `<project>/.easyapi/sync/sync-apis.txt` and list one Controller API method per line:
 The dedicated `sync` subdirectory keeps the manifest outside the non-recursive `.easyapi` rule-file scan.
@@ -137,7 +139,7 @@ com.acme.user.UserController.*
 
 Use either `<fully qualified Controller>#<method>` or `<fully qualified Controller>.<method>`. If the method is overloaded, append `(<canonical parameter types>)`; EasyYapi reports ambiguous simple selectors instead of guessing. Use `#*` or `.*` to select every endpoint in a Controller. A whole Controller selector wins over method selectors for the same class. Blank lines and lines whose first non-space character is `#` are ignored.
 
-Invoke **EasyYapi → Sync APIs → Sync Listed APIs...** or press **Alt+Shift+Y**. EasyYapi reads the file without modifying it, resolves the methods to current endpoints, and opens the normal export dialog so you can review endpoints and choose any enabled export channel.
+Invoke **EasyYapi → Sync APIs → Export Sync List...** or press **Alt+Shift+Y**. EasyYapi reads the file without modifying it, resolves the methods to current endpoints, and opens the normal export dialog so you can review endpoints and choose any enabled export channel.
 
 ---
 
@@ -310,7 +312,7 @@ An empty preview selects nothing. Never fall back to exporting the cumulative li
 ### Export local OpenAPI YAML
 
 Use exactly one input group for `easyapi_export`: ordinary `classes` / `methods` / `files`, sync-list `selectors`, or `syncList: true` for all entries in `.easyapi/sync/sync-apis.txt`.
-The last two use the [sync list syntax](#sync-listed-apis), including exact overload signatures and `#*`. Invalid or unresolved entries stop the export.
+The last two use the [sync list syntax](#export-sync-list), including exact overload signatures and `#*`. Invalid or unresolved entries stop the export.
 Pass the open project's absolute `projectPath` on every call. Examples below omit it for brevity.
 
 ```json

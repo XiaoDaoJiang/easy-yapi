@@ -82,7 +82,7 @@ class AppendLocalChangesToSyncListAction : AnAction(), IdeaLog {
     }
 
     private companion object {
-        const val TITLE = "Append Local Changes to Sync List"
+        const val TITLE = "Add Local Changes to Sync List"
     }
 }
 

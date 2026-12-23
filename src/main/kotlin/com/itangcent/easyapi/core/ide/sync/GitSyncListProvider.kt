@@ -46,7 +46,8 @@ internal class GitSyncListProvider(private val project: Project) : GitSyncProvid
                 commits = if (compare) null else hashes,
                 workspaceStatus = status.name.lowercase()
             )
-            return SyncCandidates(preview.choices, preview.warnings, scope)
+            val warnings = preview.warnings.map { "${it.target}: ${it.detail}" }
+            return SyncCandidates(preview.choices, warnings, scope)
         } catch (e: VcsException) {
             LOG.warn("Failed to read Git changes for $repository", e)
             throw SyncListException("GIT_ERROR", "Git history unavailable. Check the repository and revisions.")

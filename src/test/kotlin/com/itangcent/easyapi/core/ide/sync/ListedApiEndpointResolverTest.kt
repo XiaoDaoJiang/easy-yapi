@@ -130,6 +130,7 @@ class ListedApiEndpointResolverTest : EasyApiLightCodeInsightFixtureTestCase() {
         )
 
         assertTrue("Ambiguous selector must not produce endpoints", result.endpoints.isEmpty())
+        assertEquals(SkipReason.SIGNATURE_MISMATCH, result.errors.single().reason)
         assertEquals(
             "Should explain how to disambiguate the overload",
             "line 1: method 'find' is overloaded; specify parameter types",
@@ -143,6 +144,7 @@ class ListedApiEndpointResolverTest : EasyApiLightCodeInsightFixtureTestCase() {
         )
 
         assertTrue("Non-controller selector must not produce endpoints", result.endpoints.isEmpty())
+        assertEquals(SkipReason.NOT_CONTROLLER, result.errors.single().reason)
         assertEquals(
             "Should identify the non-controller class",
             "line 1: class 'com.itangcent.api.UserService' is not an API controller",
