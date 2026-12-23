@@ -15,11 +15,13 @@ sealed class ExportResult {
      * @param count The number of endpoints exported
      * @param target The export target (file path, URL, etc.)
      * @param metadata Additional export metadata
+     * @param outputPath Absolute path of the document saved by a file channel, when available.
      */
     data class Success(
         val count: Int,
         val target: String,
-        val metadata: ExportMetadata? = null
+        val metadata: ExportMetadata? = null,
+        val outputPath: String? = null
     ) : ExportResult()
     
     /**

@@ -99,7 +99,11 @@ With the IDE's built-in MCP server turned on (IntelliJ IDEA 2025.2+), an AI agen
 drive EasyYapi on the classes, methods or source files it names:
 
 - `easyapi_scan_endpoints` — list the endpoints EasyYapi would export for them; read-only
-- `easyapi_export` — export them to YApi as **Export to YAPI** does, without any dialog
+- `easyapi_sync_list` previews changed Controller methods from Local Changes or Git history and can append them to the sync list.
+- `easyapi_export` writes OpenAPI YAML to `options.output` with `channel: "openapi"`. Omitting the channel publishes to YApi.
+
+Pass preview signatures as `selectors` to export only those methods, or use `syncList: true` to export the saved list.
+The [workflow skill](skills/easy-yapi-workflow/SKILL.md) combines these operations.
 
 See [Using EasyYapi from an MCP Client](docs/knowledge-base/usage-guide.md#using-easyyapi-from-an-mcp-client)
 for setup and limits.

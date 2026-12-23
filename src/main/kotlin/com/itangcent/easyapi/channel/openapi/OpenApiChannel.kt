@@ -8,12 +8,16 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileWrapper
 import com.itangcent.easyapi.channel.spi.Channel
 import com.itangcent.easyapi.channel.spi.ChannelConfig
+import com.itangcent.easyapi.channel.spi.ChannelOption
 import com.itangcent.easyapi.channel.spi.ChannelOptionsPanel
 import com.itangcent.easyapi.core.export.ApiEndpoint
 import com.itangcent.easyapi.core.export.ExportContext
+import com.itangcent.easyapi.core.export.ExportItemResult
+import com.itangcent.easyapi.core.export.ExportItemStatus
 import com.itangcent.easyapi.core.export.ExportResult
 import com.itangcent.easyapi.core.export.isHttp
 import com.itangcent.easyapi.core.internal.threading.background
+import com.itangcent.easyapi.core.internal.threading.readSync
 import com.itangcent.easyapi.core.internal.threading.swing
 import com.itangcent.easyapi.core.logging.IdeaLog
 import com.itangcent.easyapi.core.rule.RuleKey
@@ -23,6 +27,7 @@ import com.itangcent.easyapi.core.settings.settings
 import com.itangcent.easyapi.core.settings.ui.SettingsPanel
 import kotlinx.coroutines.CancellationException
 import java.io.File
+import java.io.IOException
 import kotlin.reflect.KClass
 
 /**
@@ -57,7 +62,8 @@ import kotlin.reflect.KClass
  *    exposed via the rule context extension `"document"`.
  * 6. Serialize via [OpenApiSerializer] — JSON (Gson) or YAML (Jackson
  *    `YAMLMapper`) depending on the effective format.
- * 7. Wrap the document + format + pre-serialized content in
+ * 7. For headless calls, save YAML here because the orchestrator skips [handleResult].
+ *    For interactive exports, wrap the document + format + pre-serialized content in
  *    [OpenApiExportMetadata] and return `ExportResult.Success`.
  *
  * ## handleResult
@@ -88,6 +94,7 @@ class OpenApiChannel : Channel, IdeaLog {
     override val id: String = "openapi"
     override val displayName: String = "OpenAPI (Beta)"
     override val supportsGrpc: Boolean = false
+    override val supportsHeadless: Boolean = true
     override val exposeAsAction: Boolean = true
     override val actionText: String = "Export to OpenAPI"
     override val enabledByDefault: Boolean = false
@@ -104,6 +111,14 @@ class OpenApiChannel : Channel, IdeaLog {
 
     override fun ruleKeys(): List<RuleKey<*>> = RuleKey.collectFrom(OpenApiRuleKeys)
 
+    override fun exportOptions() = listOf(
+        ChannelOption("output", "Absolute or project-relative YAML file or existing directory. Default: .easyapi/tmp/OpenAPI.yaml")
+    )
+
+    private class YamlOutput(val path: String?) : ChannelConfig()
+
+    override fun buildConfig(options: Map<String, String>): ChannelConfig = YamlOutput(options["output"])
+
     override suspend fun export(context: ExportContext): ExportResult {
         LOG.info("OpenApiChannel.export: endpoints=${context.endpointsToExport.size}")
         val project = context.project
@@ -113,7 +128,7 @@ class OpenApiChannel : Channel, IdeaLog {
         grpcEndpoints.forEach { ep ->
             LOG.info(
                 "Skipping gRPC endpoint (OpenAPI does not represent gRPC): " +
-                        (ep.name ?: ep.sourceMethod?.name ?: "<unknown>")
+                        (ep.name ?: readSync { ep.sourceMethod?.name } ?: "<unknown>")
             )
         }
         if (httpEndpoints.isEmpty()) {
@@ -126,7 +141,7 @@ class OpenApiChannel : Channel, IdeaLog {
         //    CancellationException on cancel.
         val settings = project.settings<OpenApiSettings>()
         val typed = (context.channelConfig as? OpenApiConfig) ?: OpenApiConfig()
-        val typedFormat = typed.outputFormat
+        val typedFormat = if (context.headless) OpenApiOutputFormat.YAML else typed.outputFormat
         val effectiveFormat = when (typedFormat) {
             OpenApiOutputFormat.ALWAYS_ASK -> {
                 // If the typed config is ALWAYS_ASK, defer to the settings; if
@@ -146,11 +161,23 @@ class OpenApiChannel : Channel, IdeaLog {
 
         // 4. Build the document (pure — no rule engine, no I/O).
         val formatter = OpenApiFormatter(project)
-        val document = formatter.format(httpEndpoints, envelope)
+        val document = readSync { formatter.format(httpEndpoints, envelope) }
 
         // 5. Fire openapi.format.after event.
         //    Scripts can mutate the in-memory document before serialization.
         fireFormatAfterEvent(project, httpEndpoints, document)
+
+        if (context.headless) {
+            val operationCount = document.paths.values.sumOf { path ->
+                listOfNotNull(path.get, path.post, path.put, path.delete, path.patch, path.head, path.options).size
+            }
+            if (operationCount != httpEndpoints.size) {
+                return ExportResult.Error(
+                    "Expected ${httpEndpoints.size} HTTP operations but found $operationCount. " +
+                        "Check for invalid paths, missing HTTP methods or duplicate routes."
+                )
+            }
+        }
 
         // 6. Serialize. ALWAYS_ASK is already resolved above.
         val content = when (effectiveFormat) {
@@ -159,11 +186,41 @@ class OpenApiChannel : Channel, IdeaLog {
             OpenApiOutputFormat.ALWAYS_ASK -> error("unreachable — ALWAYS_ASK resolved at step 2")
         }
 
+        if (context.headless) {
+            val output = (context.channelConfig as? YamlOutput)?.path
+            return saveYaml(context, output, content, httpEndpoints, grpcEndpoints)
+        }
+
         return ExportResult.Success(
             count = httpEndpoints.size,
             target = "OpenAPI",
             metadata = OpenApiExportMetadata(document, effectiveFormat, content),
         )
+    }
+
+    private suspend fun saveYaml(
+        context: ExportContext,
+        output: String?,
+        content: String,
+        httpEndpoints: List<ApiEndpoint>,
+        grpcEndpoints: List<ApiEndpoint>,
+    ): ExportResult {
+        val saved = try {
+            background { OpenApiYamlFile.write(context.project.basePath, output, content) }
+        } catch (e: IllegalArgumentException) {
+            LOG.warn("Invalid OpenAPI output: $output", e)
+            return ExportResult.Error(e.message ?: "Invalid OpenAPI output")
+        } catch (e: IOException) {
+            LOG.warn("Failed to write OpenAPI YAML to $output", e)
+            return ExportResult.Error("Could not write OpenAPI YAML: ${e.message}")
+        }
+        val status = if (saved.replaced) ExportItemStatus.UPDATED else ExportItemStatus.CREATED
+        httpEndpoints.forEach { context.itemListener?.onItem(ExportItemResult(it, status)) }
+        grpcEndpoints.forEach {
+            context.itemListener?.onItem(ExportItemResult(it, ExportItemStatus.NOT_WRITTEN, reason = "OpenAPI requires HTTP"))
+        }
+        LOG.info("OpenAPI exported to ${saved.path}")
+        return ExportResult.Success(httpEndpoints.size, "OpenAPI", outputPath = saved.path.toString())
     }
 
     // ─── ALWAYS_ASK prompt ────────────────────────────────────────────

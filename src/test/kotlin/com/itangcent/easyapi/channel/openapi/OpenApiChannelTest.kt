@@ -1,8 +1,11 @@
 package com.itangcent.easyapi.channel.openapi
 
+import com.fasterxml.jackson.dataformat.yaml.YAMLMapper
 import com.itangcent.easyapi.channel.spi.ChannelConfig
 import com.itangcent.easyapi.core.export.ApiEndpoint
 import com.itangcent.easyapi.core.export.ExportContext
+import com.itangcent.easyapi.core.export.ExportItemResult
+import com.itangcent.easyapi.core.export.ExportItemStatus
 import com.itangcent.easyapi.core.export.ExportResult
 import com.itangcent.easyapi.core.export.GrpcMetadata
 import com.itangcent.easyapi.core.export.GrpcStreamingType
@@ -21,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Tests for [OpenApiChannel].
@@ -220,6 +224,73 @@ class OpenApiChannelTest : EasyApiLightCodeInsightFixtureTestCase() {
         assertFalse("YAML content should not start with '{', got: ${trimmed.take(20)}", trimmed.startsWith("{"))
         assertFalse("YAML content should not start with --- marker", trimmed.startsWith("---"))
         assertTrue("YAML content should embed openapi: \"3.0.3\"", metadata.content.contains("openapi: \"3.0.3\""))
+    }
+
+    fun testHeadlessExportCreatesYamlAndReportsEachOriginalEndpointAfterSaving() = runTest {
+        assertTrue(channel.supportsHeadless)
+        val dir = Files.createTempDirectory("openapi-headless").toRealPath()
+        try {
+            val target = dir.resolve("nested/user.yml")
+            val endpoint = httpEndpoint(path = "/users", method = HttpMethod.GET, methodName = "users")
+            val items = mutableListOf<ExportItemResult>()
+            val context = ExportContext(
+                project, listOf(endpoint), channelId = channel.id, headless = true,
+                channelConfig = channel.buildConfig(mapOf("output" to target.toString())),
+                itemListener = { item ->
+                    assertTrue(Files.isRegularFile(target))
+                    items.add(item)
+                },
+            )
+            val result = channel.export(context) as ExportResult.Success
+            assertEquals(target.toString(), result.outputPath)
+            assertTrue(items.single().endpoint === endpoint)
+            assertEquals(ExportItemStatus.CREATED, items.single().status)
+            val content = Files.readString(target)
+            val yaml = YAMLMapper().readTree(content)
+            assertEquals("3.0.3", yaml["openapi"].asText())
+            assertEquals("users", yaml["paths"]["/users"]["get"]["operationId"].asText())
+            assertTrue(channel.export(context) is ExportResult.Success)
+            assertEquals(ExportItemStatus.UPDATED, items.last().status)
+            assertEquals(content, Files.readString(target))
+            val edited = content.replace("/users", "/hand-edited")
+            Files.writeString(target, edited)
+            assertTrue(channel.export(context) is ExportResult.Error)
+            assertEquals(edited, Files.readString(target))
+            assertEquals(2, items.size)
+
+            val directory = channel.buildConfig(mapOf("output" to dir.toString()))
+            val second = channel.export(context.copy(channelConfig = directory, itemListener = null)) as ExportResult.Success
+            assertEquals(dir.resolve("OpenAPI.yaml").toString(), second.outputPath)
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    fun testHeadlessExportRefusesUnrelatedFilesAndLossyOperations() = runTest {
+        val dir = Files.createTempDirectory("openapi-protected").toRealPath()
+        try {
+            val target = dir.resolve("existing.yaml")
+            Files.writeString(target, "project: example")
+            val endpoint = httpEndpoint(path = "/users", method = HttpMethod.GET, methodName = "users")
+            val context = ExportContext(
+                project, listOf(endpoint), channelId = channel.id, headless = true,
+                channelConfig = channel.buildConfig(mapOf("output" to target.toString())),
+                itemListener = { fail("A failed document must not report a successful endpoint") },
+            )
+            assertTrue(channel.export(context) is ExportResult.Error)
+            assertEquals("project: example", Files.readString(target))
+            val unused = dir.resolve("unused.yaml")
+            val options = channel.buildConfig(mapOf("output" to unused.toString()))
+            val duplicate = context.copy(endpoints = listOf(endpoint, endpoint), channelConfig = options)
+            assertTrue(channel.export(duplicate) is ExportResult.Error)
+            assertFalse(Files.exists(unused))
+            for (invalid in listOf("../outside.yaml", dir.resolve("config.json").toString())) {
+                val config = channel.buildConfig(mapOf("output" to invalid))
+                assertTrue(channel.export(context.copy(channelConfig = config)) is ExportResult.Error)
+            }
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
     }
 
     // ─── Settings fallback for outputFormat ───────────────────────

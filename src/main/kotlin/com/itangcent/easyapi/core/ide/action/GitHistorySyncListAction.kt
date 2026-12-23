@@ -14,7 +14,6 @@ import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiDocumentManager
-import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.vcs.log.CommitId
 import com.intellij.vcs.log.Hash
 import com.intellij.vcs.log.VcsLogDataKeys
@@ -34,6 +33,7 @@ import com.itangcent.easyapi.core.ide.sync.ManifestAppendResult
 import com.itangcent.easyapi.core.ide.sync.SyncControllerChoice
 import com.itangcent.easyapi.core.ide.sync.existingMethodAliases
 import com.itangcent.easyapi.core.ide.sync.withMethodAlias
+import com.itangcent.easyapi.core.ide.sync.workspaceStamp
 import com.itangcent.easyapi.core.internal.threading.read
 import com.itangcent.easyapi.core.internal.threading.readSync
 import com.itangcent.easyapi.core.internal.threading.swing
@@ -261,11 +261,6 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
         }
         return status
     }
-
-    /** @requires ReadAction context */
-    private fun workspaceStamp(project: Project) =
-        PsiModificationTracker.getInstance(project).modificationCount to
-            FileDocumentManager.getInstance().unsavedDocuments.associateWith { it.modificationStamp }
 
     private companion object {
         const val TITLE = "Git History to Sync List"

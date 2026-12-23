@@ -80,6 +80,7 @@ internal data class McpToolError(
 
         /** The error result for an expected failure of a call in [project]: the scan's, or the export's own. */
         fun of(failure: CallFailure, project: ProjectSummary): McpToolError = when (failure) {
+            is EndpointScanResult.InvalidSelection -> McpToolError("INVALID_SELECTION", failure.message, project)
             EndpointScanResult.TargetsRequired -> McpToolError(TARGETS_REQUIRED, failure.message, project)
 
             is EndpointScanResult.TargetsUnresolved -> McpToolError(

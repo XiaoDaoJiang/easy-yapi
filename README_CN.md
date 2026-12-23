@@ -88,7 +88,11 @@ API Explorer 的搜索框使用同一套规则。
 调用 EasyYapi：
 
 - `easyapi_scan_endpoints` —— 列出这些目标会导出哪些接口，只读
-- `easyapi_export` —— 像 **Export to YAPI** 一样把它们导出到 YApi，不弹任何对话框
+- `easyapi_sync_list` —— 从本地变更、指定提交或分支差异预览接口，按需追加到同步清单
+- `easyapi_export` —— 指定 `channel: "openapi"` 将 HTTP 接口导出为本地 YAML，`options.output` 指定位置。省略渠道会发布到 YApi
+
+将预览的 `items[].selector` 作为 `selectors` 传给导出工具即可只导出本次变更。传 `syncList: true` 可导出累计清单。
+可复用的操作步骤见 [接口工作流 Skill](skills/easy-yapi-workflow/SKILL.md)。
 
 配置与限制见 [usage-guide §Using EasyYapi from an MCP Client](docs/knowledge-base/usage-guide.md#using-easyyapi-from-an-mcp-client)。
 

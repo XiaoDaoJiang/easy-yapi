@@ -270,10 +270,11 @@ For the full rule key catalog, see the [Rule Authoring Guide](rule-guide.md).
 
 ## Using EasyYapi from an MCP Client
 
-IntelliJ IDEA 2025.2 and later ship a built-in MCP (Model Context Protocol) server. When it is turned on, EasyYapi adds two tools to it for an external agent connected to the IDE:
+IntelliJ IDEA 2025.2 and later ship a built-in MCP (Model Context Protocol) server. When enabled, it exposes three EasyYapi tools to connected agents:
 
 - `easyapi_scan_endpoints` is read-only: it reports the endpoints EasyYapi would export for the classes, methods or source files the agent names.
-- `easyapi_export` exports those endpoints to YApi, as **Export to YAPI** does, without any dialog.
+- `easyapi_sync_list` previews changed Java Controller methods and optionally appends them to the project sync list.
+- `easyapi_export` writes local OpenAPI YAML with `channel: "openapi"`. **Omitting the channel publishes to YApi.**
 
 Unlike the built-in AI assistant ([AI-assisted Rule Creation](#ai-assisted-rule-creation)), which works inside the IDE and writes rules for you, the tools let an external agent drive the running EasyYapi. Each tool describes its parameters, its result and its error codes to the client; this section covers the workflow around them.
 
@@ -281,8 +282,50 @@ Unlike the built-in AI assistant ([AI-assisted Rule Creation](#ai-assisted-rule-
 
 1. IntelliJ IDEA 2025.2 or later, with the bundled **MCP Server** plugin enabled.
 2. Turn the server on in **Settings → Tools → MCP Server**, then connect your client as described in the [IntelliJ IDEA MCP Server documentation](https://www.jetbrains.com/help/idea/mcp-server.html).
-3. If that page lists the tools it exposes, make sure `easyapi_scan_endpoints` and `easyapi_export` are enabled.
-4. For `easyapi_export`, set up YApi first: see [Before the first export](#before-the-first-export).
+3. Enable the EasyYapi tools you need in the server's tool list.
+4. For local YAML, enable **OpenAPI (Beta)** in **Settings → EasyYapi → Features → Export Channels**. For YApi, see [Before the first export](#before-the-first-export).
+
+### Preview and append changed APIs
+
+Call `easyapi_sync_list` with `projectPath` and one source. The default action `preview` reads the list without writing it.
+
+| Source | Additional arguments | Selection |
+| --- | --- | --- |
+| `local_changes` | None | IDEA Local Changes including untracked Java files |
+| `commits` | `commits` array of hashes | Union of changes introduced by each commit relative to its first parent |
+| `revision_range` | `from`, `to` | Net difference between the two snapshots, in order |
+| `since_commit` | `from` | Net difference between the selected commit and HEAD |
+| `branch` | `baseBranch`, for example `origin/main` | Merge base with the selected branch to HEAD |
+| `recent` | Positive integer `count` | Net difference from HEAD~count to HEAD along first parents |
+
+For Git sources, use locally available commits and branches. Supply `repository` when the project has several Git roots.
+Git determines which methods to select. The **current workspace** supplies the routes and schemas, including any local edits.
+Inspect `scope`, `warnings` and `items`. DTO-only edits and deleted APIs can be absent. One method may have several routes.
+
+For example, preview a branch with `{"source":"branch","baseBranch":"origin/main"}`. To append reviewed signatures, repeat the request with
+`"action":"append"` and a nonempty `selectors` array copied from `items[].selector`. Omitting `selectors` appends all current candidates.
+Append rechecks membership, skips covered entries and returns `appendedSelectors`. For a fixed comparison use `revision_range` with the returned `scope.from` and `scope.to`.
+An empty preview selects nothing. Never fall back to exporting the cumulative list for an empty preview.
+
+### Export local OpenAPI YAML
+
+Use exactly one input group for `easyapi_export`: ordinary `classes` / `methods` / `files`, sync-list `selectors`, or `syncList: true` for all entries in `.easyapi/sync/sync-apis.txt`.
+The last two use the [sync list syntax](#sync-listed-apis), including exact overload signatures and `#*`. Invalid or unresolved entries stop the export.
+Pass the open project's absolute `projectPath` on every call. Examples below omit it for brevity.
+
+```json
+{"channel":"openapi","selectors":["com.example.UserController#create(com.example.CreateRequest)"],"options":{"output":"docs/iteration.yaml"}}
+```
+
+```json
+{"channel":"openapi","syncList":true,"options":{"output":"docs/release/OpenAPI.yaml"}}
+```
+
+`options.output` accepts a local absolute or project-relative `.yaml` or `.yml` path, or an existing directory.
+Missing parent directories are created. The default is `.easyapi/tmp/OpenAPI.yaml`. An existing directory receives `OpenAPI.yaml`.
+Avoid links and `..` segments. Re-export replaces only unmodified EasyYapi MCP output. For edited files, choose a new path.
+Read `outputPath` from the successful response. The counts `created` and `updated` reflect file creation and replacement.
+Check `failed` and `notWritten` for omissions such as gRPC. The YAML describes the local OpenAPI model. YApi save rules can change the remote representation.
 
 ### Scanning endpoints
 
@@ -298,7 +341,7 @@ Before the targets resolve, the IDE loads from disk the files they live in and t
 
 ### Exporting to YApi
 
-`easyapi_export` takes the targets as the scan tool does, sync included, then runs the export of **Export to YAPI**, with the same rules, server and export mode, without any dialog. `channel` is `yapi`, the default and for now the only one. An export of stale code still succeeds, so mind the limits above.
+With `channel: "yapi"` (the default), `easyapi_export` runs **Export to YAPI** with the same rules, server and export mode, without any dialog. Check the source freshness limits above before publishing.
 
 #### Before the first export
 
@@ -329,6 +372,11 @@ A call that fails returns `{"error": {"code": …, "message": …}}` instead of 
 | `code` | Meaning |
 |--------|---------|
 | `TARGETS_REQUIRED` | No target was given. |
+| `INVALID_SELECTION` | Conflicting export inputs, invalid sync list or unresolved selection. |
+| `INVALID_ARGUMENTS` | Check the sync action and the arguments required by the selected source. |
+| `INVALID_MANIFEST`, `MANIFEST_IO` | Correct the indicated sync-list lines or check the file and permissions. |
+| `GIT_UNAVAILABLE`, `GIT_ERROR` | Check the Git plugin, local history, branch and commit hashes. |
+| `REPOSITORY_AMBIGUOUS`, `REPOSITORY_NOT_FOUND` | Set `repository` to a Git root registered in this project. |
 | `TARGETS_UNRESOLVED` | A target did not resolve; `failures` lists each one. |
 | `NO_ENDPOINTS` | No target yields an endpoint; `skipped` says why. |
 | `TARGETS_CHANGED` | A target changed during the scan. Retry. |

@@ -18,6 +18,8 @@ import com.itangcent.easyapi.core.export.SyncOutcome
 import com.itangcent.easyapi.core.internal.PluginInfo.PLUGIN_ID
 import com.itangcent.easyapi.core.internal.threading.IdeDispatchers
 import com.itangcent.easyapi.core.logging.IdeaConsole
+import com.itangcent.easyapi.core.settings.module.GeneralSettings
+import com.itangcent.easyapi.core.settings.update
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
 import com.itangcent.easyapi.testFramework.TestConfigReader
 import com.itangcent.easyapi.testFramework.recordConsole
@@ -31,6 +33,8 @@ import org.mockito.kotlin.verify
 import org.w3c.dom.Document
 import org.w3c.dom.Element
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.reflect.KFunction
 import kotlin.reflect.full.declaredMemberFunctions
@@ -59,12 +63,12 @@ class EasyApiMcpToolsetTest : EasyApiLightCodeInsightFixtureTestCase() {
 
     // ---- the tool as clients see it ----
 
-    fun testExposesExactlyTwoToolsUnderTheirPublicNames() {
+    fun testExposesScanExportAndSyncListUnderTheirPublicNames() {
         val tools = mcpTools()
 
         assertEquals(
             "public tool names",
-            listOf("easyapi_export", "easyapi_scan_endpoints"),
+            listOf("easyapi_export", "easyapi_scan_endpoints", "easyapi_sync_list"),
             tools.map { it.findAnnotation<McpTool>()!!.name }.sorted()
         )
         tools.forEach { tool ->
@@ -84,8 +88,13 @@ class EasyApiMcpToolsetTest : EasyApiLightCodeInsightFixtureTestCase() {
         )
         assertEquals(
             "export tool parameter names",
-            listOf("classes", "methods", "files", "projectPath", "channel", "options"),
+            listOf("classes", "methods", "files", "projectPath", "channel", "options", "selectors", "syncList"),
             mcpTool("easyapi_export").valueParameters.map { it.name }
+        )
+        assertEquals(
+            "sync list tool parameter names",
+            listOf("source", "action", "projectPath", "repository", "baseBranch", "commits", "from", "to", "count", "selectors"),
+            mcpTool("easyapi_sync_list").valueParameters.map { it.name }
         )
         mcpTools().flatMap { it.valueParameters }.forEach { parameter ->
             assertTrue("${parameter.name} is optional", parameter.isOptional)
@@ -110,6 +119,82 @@ class EasyApiMcpToolsetTest : EasyApiLightCodeInsightFixtureTestCase() {
     }
 
     // ---- results ----
+
+    fun testExactSelectorExportsOnlyTheSelectedOverloadToYaml() {
+        loadFile("spring/RequestMapping.java")
+        loadFile("spring/GetMapping.java")
+        loadFile("spring/RestController.java")
+        loadFile("mcp/PingCtrl.java", """
+            package com.example.mcp;
+            import org.springframework.web.bind.annotation.GetMapping;
+            import org.springframework.web.bind.annotation.RestController;
+            @RestController public class PingCtrl {
+                @GetMapping("/ping") public String ping() { return null; }
+                @GetMapping("/other") public String ping(int id) { return null; }
+            }
+        """.trimIndent())
+        runBlocking { waitForClass(PING_CTRL) }
+        settingBinder.update(GeneralSettings::class) { enabledChannels = arrayOf("openapi") }
+        val dir = Files.createTempDirectory("mcp-yaml")
+        val output = dir.resolve("docs/OpenAPI.yaml")
+        try {
+            fun generate(selector: String) = runBlocking {
+                parse(EasyApiMcpToolset().exportEndpoints(
+                    projectPath = project.basePath, channel = "openapi",
+                    selectors = listOf(selector), options = mapOf("output" to output.toString())
+                ))
+            }
+            val ambiguous = generate("$PING_CTRL#ping")
+            assertTrue(ambiguous.toString(), ambiguous.has("error"))
+            assertFalse(Files.exists(output))
+            val result = generate("$PING_CTRL#ping()")
+            assertFalse(result.toString(), result.has("error"))
+            assertEquals(output, Path.of(result.get("outputPath").asString))
+            assertEquals(1, result.get("count").asInt)
+            assertEquals(0, result.get("failed").asInt)
+            val yaml = Files.readString(output)
+            assertTrue(yaml, yaml.contains("/ping"))
+            assertFalse(yaml, yaml.contains("/other"))
+        } finally {
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    fun testExportReadsManifestAndRejectsMixedTargetsOrPartiallyInvalidLists() {
+        addPingController()
+        project.extensionArea.getExtensionPoint<Channel>("$PLUGIN_ID.channel")
+            .registerExtension(tokenProbe(), testRootDisposable)
+        val manifest = Path.of(checkNotNull(project.basePath), ".easyapi", "sync", "sync-apis.txt")
+        Files.createDirectories(manifest.parent)
+        Files.createFile(manifest)
+        try {
+            fun listed(classes: List<String>? = null) = runBlocking {
+                parse(EasyApiMcpToolset().exportEndpoints(
+                    classes = classes, channel = PROBE_CHANNEL, projectPath = project.basePath, syncList = true
+                ))
+            }
+            Files.writeString(manifest, "# reviewed\n$PING_CTRL#ping()\n")
+            val result = listed()
+            assertFalse(result.toString(), result.has("error"))
+            assertEquals("/ping", result.getAsJsonArray("items").single().asJsonObject.get("path").asString)
+            assertTrue(listed(listOf(PING_CTRL)).has("error"))
+            Files.writeString(manifest, "$PING_CTRL#ping()\n$PING_CTRL#missing()")
+            assertTrue(listed().has("error"))
+            Files.writeString(manifest, "$PING_CTRL#ping()\ninvalid")
+            assertTrue(listed().has("error"))
+        } finally {
+            Files.deleteIfExists(manifest)
+        }
+    }
+
+    fun testSyncListRejectsConflictingArgumentsBeforeReadingGit() {
+        val result = runBlocking {
+            parse(EasyApiMcpToolset().syncList(
+                projectPath = project.basePath, source = "local_changes", count = 1
+            ))
+        }
+        assertEquals("INVALID_ARGUMENTS", result.getAsJsonObject("error").get("code").asString)
+    }
 
     fun testSuccessResultNamesTheProject() {
         addPingController()

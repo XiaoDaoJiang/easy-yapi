@@ -13,6 +13,9 @@ sealed class EndpointScanResult {
     /** Expected failures; [message] goes to the caller verbatim (English). */
     sealed class Failure : EndpointScanResult(), CallFailure
 
+    /** The explicit selectors or the saved sync list could not safely identify a set of APIs. */
+    data class InvalidSelection(override val message: String) : Failure()
+
     /** No target was named. Nothing is scanned: the whole project is never the fallback. */
     data object TargetsRequired : Failure() {
         override val message: String

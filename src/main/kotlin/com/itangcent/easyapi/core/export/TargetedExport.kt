@@ -97,7 +97,8 @@ data class ExportReport(
     val updated: Int,
     val notWritten: Int,
     val failed: Int,
-    val items: List<ExportItemSummary>
+    val items: List<ExportItemSummary>,
+    val outputPath: String? = null
 ) {
     /** Compact JSON, null fields omitted: the exact text the MCP tool returns. */
     fun toJson(): String = TOOL_RESULT_GSON.toJson(this)

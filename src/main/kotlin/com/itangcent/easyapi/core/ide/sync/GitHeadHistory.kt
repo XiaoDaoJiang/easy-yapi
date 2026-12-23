@@ -73,6 +73,15 @@ internal class GitHeadHistory(private val project: Project, private val root: Vi
         return listOf(CommitId(base, root), CommitId(head, root))
     }
 
+    /** Resolve a validated hexadecimal prefix against Git objects, never an arbitrary ref expression. */
+    fun commit(prefix: String): CommitId {
+        val match = git(GitCommand.REV_PARSE, "--disambiguate=$prefix").lines().singleOrNull()
+        check(!match.isNullOrBlank()) { "Unknown or ambiguous commit: $prefix" }
+        val hash = revision("$match^{commit}", "Not a commit: $prefix")
+        check(hash.asString() == match) { "Not a commit: $prefix" }
+        return CommitId(hash, root)
+    }
+
     private fun revision(ref: String, error: String): Hash = try {
         HashImpl.build(git(GitCommand.REV_PARSE, "--verify", ref))
     } catch (cause: VcsException) {

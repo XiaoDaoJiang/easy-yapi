@@ -8,10 +8,16 @@ import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiMethod
+import com.intellij.psi.util.PsiModificationTracker
 import com.itangcent.easyapi.channel.spi.ChannelRegistry
 import com.itangcent.easyapi.core.dashboard.ApiScanner
 import com.itangcent.easyapi.core.ide.DumbModeHelper
+import com.itangcent.easyapi.core.ide.action.manifestPath
 import com.itangcent.easyapi.core.ide.support.SelectionScope
+import com.itangcent.easyapi.core.ide.sync.ControllerApiManifest
+import com.itangcent.easyapi.core.ide.sync.ControllerApiSelector
+import com.itangcent.easyapi.core.ide.sync.ControllerSelector
+import com.itangcent.easyapi.core.ide.sync.ListedApiEndpointResolver
 import com.itangcent.easyapi.core.internal.threading.read
 import com.itangcent.easyapi.core.logging.IdeaLog
 import com.itangcent.easyapi.core.logging.console
@@ -20,6 +26,10 @@ import com.itangcent.easyapi.core.util.ide.ModuleHelper
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 import java.util.Collections
 import java.util.IdentityHashMap
 
@@ -61,7 +71,7 @@ class TargetedExportService(private val project: Project) : IdeaLog {
             is Preparation.Stopped -> prepared.failure
             is Preparation.Ready -> EndpointScanResult.Scanned(
                 ScanReport(
-                    targets = prepared.targets.map { it.summary() },
+                    targets = prepared.targets,
                     skipped = prepared.skipped,
                     count = prepared.endpoints.size,
                     endpoints = summarize(prepared.endpoints)
@@ -73,7 +83,7 @@ class TargetedExportService(private val project: Project) : IdeaLog {
     /**
      * Exports the endpoints of [targets] through the channel [channelId] with no UI, and reports what the
      * channel did with each one:
-     * 1. [targets] empty → [EndpointScanResult.TargetsRequired], as for [scanEndpoints];
+     * 1. Use exactly one group: ordinary [targets], explicit [selectors], or the project's [syncList];
      * 2. the channel must exist, declare [com.itangcent.easyapi.channel.spi.Channel.supportsHeadless] and be
      *    enabled, checked in that order;
      * 3. [options] may only name options the channel accepts, each with a value ([ExportOptions]);
@@ -91,9 +101,15 @@ class TargetedExportService(private val project: Project) : IdeaLog {
     suspend fun export(
         targets: ExportTargets,
         channelId: String,
-        options: Map<String, String> = emptyMap()
+        options: Map<String, String> = emptyMap(),
+        selectors: List<String>? = null,
+        syncList: Boolean = false
     ): TargetedExportResult {
-        if (targets.isEmpty()) return failed(EndpointScanResult.TargetsRequired)
+        val listed = selectors != null || syncList
+        if ((selectors != null && syncList) || (listed && !targets.isEmpty())) {
+            return failed(EndpointScanResult.InvalidSelection("Choose classes/methods/files, selectors, or syncList=true."))
+        }
+        if (targets.isEmpty() && !listed) return failed(EndpointScanResult.TargetsRequired)
         val registry = ChannelRegistry.getInstance(project)
         val channel = registry.getChannel(channelId)
             ?: return failed(ExportRejection.ChannelNotFound(channelId, registry.getHeadlessChannels().map { it.id }))
@@ -108,7 +124,17 @@ class TargetedExportService(private val project: Project) : IdeaLog {
         if (problems.isNotEmpty()) return failed(ExportRejection.OptionsInvalid(channelId, problems, accepted))
         val config = channel.buildConfig(ExportOptions.trimmed(options))
 
-        val prepared = when (val preparation = prepare(targets)) {
+        val preparation = when {
+            syncList -> prepareManifest()
+            selectors != null -> {
+                if (selectors.any { it.isBlank() || it.trimStart().startsWith('#') || '\n' in it || '\r' in it }) {
+                    return failed(EndpointScanResult.InvalidSelection("Each entry must contain one API selector."))
+                }
+                prepareListed(selectors.joinToString("\n"))
+            }
+            else -> prepare(targets)
+        }
+        val prepared = when (preparation) {
             is Preparation.Stopped -> return failed(preparation.failure)
             is Preparation.Ready -> preparation
         }
@@ -149,12 +175,57 @@ class TargetedExportService(private val project: Project) : IdeaLog {
                         )
                         ExportItemResult(endpoint, ExportItemStatus.FAILED, reason = NO_RESULT)
                     }
-                }))
+                }), result.outputPath)
             )
 
             is ExportResult.Error -> exportFailed(result.message, prepared, results)
             ExportResult.Cancelled -> exportFailed("The channel cancelled the export.", prepared, results)
         }
+    }
+
+    private data class ListedSelection(
+        val selectors: List<ControllerApiSelector>,
+        val path: Path?,
+        val content: String
+    )
+
+    private suspend fun prepareManifest(): Preparation {
+        val base = project.basePath ?: return invalid("Project base path is unavailable.")
+        val path = manifestPath(base)
+        return try {
+            if (!Files.isRegularFile(path, NOFOLLOW_LINKS)) return invalid("Missing or invalid sync list: $path")
+            prepareListed(Files.readString(path), path)
+        } catch (e: IOException) {
+            LOG.warn("Failed to read sync list $path", e)
+            invalid("Cannot read sync list: $path")
+        }
+    }
+
+    private fun invalid(message: String) = Preparation.Stopped(EndpointScanResult.InvalidSelection(message))
+
+    private suspend fun prepareListed(content: String, path: Path? = null): Preparation {
+        val parsed = ControllerApiManifest.parse(content)
+        if (parsed.errors.isNotEmpty()) {
+            return invalid(parsed.errors.joinToString("; ") { "line ${it.lineNumber}: ${it.message}" })
+        }
+        if (parsed.selectors.isEmpty()) return invalid("The selection contains no API selectors.")
+        val controllers = ExportTargets(classes = parsed.selectors.map { it.className }.distinct())
+        return prepare(controllers, ListedSelection(parsed.selectors, path, content))
+    }
+
+    private suspend fun resolveListed(listed: ListedSelection): Preparation {
+        val resolution = ListedApiEndpointResolver(project).resolve(listed.selectors, EmptyProgressIndicator())
+        if (resolution.errors.isNotEmpty()) return invalid(resolution.errors.joinToString("; ") { it.message })
+        val lines = listed.content.lines()
+        val targets = resolution.matchedSelectors.map { selector ->
+            val input = lines[selector.lineNumber - 1].trim()
+            val kind = if (selector is ControllerSelector) TargetKind.CLASS else TargetKind.METHOD
+            TargetSummary(kind.wireName, input, listOf(input))
+        }
+        val matched = resolution.matchedSelectors.mapTo(mutableSetOf()) { it.className }
+        val missing = listed.selectors.map { it.className }.distinct().filterNot { it in matched }
+        if (missing.isNotEmpty()) return invalid("No endpoints for ${missing.joinToString()}.")
+        return Preparation.Ready(targets, resolution.endpoints, emptyList())
     }
 
     /**
@@ -177,11 +248,12 @@ class TargetedExportService(private val project: Project) : IdeaLog {
      *
      * @requires Background context: not the EDT and no read action held.
      */
-    private suspend fun prepare(targets: ExportTargets): Preparation {
+    private suspend fun prepare(targets: ExportTargets, listed: ListedSelection? = null): Preparation {
         val resolver = ExportTargetResolver(project)
         return try {
             DumbModeHelper.waitForSmartMode(project, DumbModeHelper.USER_ACTION_WAIT_TIMEOUT)
-            when (val synced = ExternalChangeSync.getInstance(project).sync(resolver.targetFiles(targets))) {
+            val files = resolver.targetFiles(targets) + listOfNotNull(listed?.path)
+            when (val synced = ExternalChangeSync.getInstance(project).sync(files)) {
                 is SyncOutcome.UnsavedInIde -> return Preparation.Stopped(EndpointScanResult.UnsavedInIde(synced.files))
                 SyncOutcome.TimedOut -> return Preparation.Stopped(EndpointScanResult.SyncTimeout)
                 SyncOutcome.Synced -> Unit
@@ -190,6 +262,18 @@ class TargetedExportService(private val project: Project) : IdeaLog {
             // Counts every entry into and exit from indexing, so a short pass during the scan shows too.
             val indexing = DumbService.getInstance(project).modificationTracker
             val indexingStamp = indexing.modificationCount
+            if (listed != null) {
+                val tracker = PsiModificationTracker.getInstance(project)
+                val stamp = tracker.modificationCount
+                val result = resolveListed(listed)
+                return when {
+                    DumbModeHelper.isDumb(project) || indexing.modificationCount != indexingStamp ->
+                        Preparation.Stopped(EndpointScanResult.IndexNotReady)
+                    tracker.modificationCount != stamp || listed.path != null && Files.readString(listed.path) != listed.content ->
+                        Preparation.Stopped(EndpointScanResult.TargetsChanged)
+                    else -> result
+                }
+            }
             when (val resolution = resolver.resolve(targets)) {
                 is TargetResolution.Failed -> Preparation.Stopped(
                     EndpointScanResult.TargetsUnresolved(resolution.failures, resolution.targetCount)
@@ -205,7 +289,7 @@ class TargetedExportService(private val project: Project) : IdeaLog {
                         collected.endpoints.isEmpty() ->
                             Preparation.Stopped(EndpointScanResult.NoEndpoints(collected.skipped))
 
-                        else -> Preparation.Ready(resolution.targets, collected.endpoints, collected.skipped)
+                        else -> Preparation.Ready(resolution.targets.map { it.summary() }, collected.endpoints, collected.skipped)
                     }
                 }
             }
@@ -365,18 +449,21 @@ class TargetedExportService(private val project: Project) : IdeaLog {
     )
 
     /** The wire format of an export the channel went through: [items] counted by status, next to the targets. */
-    private fun report(channelId: String, prepared: Preparation.Ready, items: List<ExportItemSummary>): ExportReport {
+    private fun report(
+        channelId: String, prepared: Preparation.Ready, items: List<ExportItemSummary>, outputPath: String?
+    ): ExportReport {
         fun count(status: ExportItemStatus) = items.count { it.status == status.wireName }
         return ExportReport(
             channel = channelId,
-            targets = prepared.targets.map { it.summary() },
+            targets = prepared.targets,
             skipped = prepared.skipped,
             count = items.size,
             created = count(ExportItemStatus.CREATED),
             updated = count(ExportItemStatus.UPDATED),
             notWritten = count(ExportItemStatus.NOT_WRITTEN),
             failed = count(ExportItemStatus.FAILED),
-            items = items
+            items = items,
+            outputPath = outputPath
         )
     }
 
@@ -418,7 +505,7 @@ class TargetedExportService(private val project: Project) : IdeaLog {
     private sealed class Preparation {
         /** Every target resolved and was scanned; at least one yields an endpoint. */
         class Ready(
-            val targets: List<ResolvedTarget>,
+            val targets: List<TargetSummary>,
             val endpoints: List<ApiEndpoint>,
             val skipped: List<SkippedTarget>
         ) : Preparation()

@@ -1,5 +1,6 @@
 package com.itangcent.easyapi.core.ide.sync
 
+import com.google.gson.JsonParser
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.command.WriteCommandAction
@@ -13,12 +14,18 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.augment.PsiAugmentProvider
 import com.intellij.testFramework.PsiTestUtil
+import com.intellij.testFramework.replaceService
 import com.intellij.vcs.log.CommitId
 import com.intellij.vcs.log.impl.HashImpl
 import com.itangcent.easyapi.core.export.path
+import com.itangcent.easyapi.core.export.ExternalChangeSync
+import com.itangcent.easyapi.core.export.FakeExternalChangeSync
 import com.itangcent.easyapi.core.ide.action.AppendGitCommitsToSyncListAction
 import com.itangcent.easyapi.core.ide.action.CompareCommitToHeadForSyncListAction
 import com.itangcent.easyapi.core.ide.action.CompareGitRevisionsForSyncListAction
+import com.itangcent.easyapi.core.mcp.EasyApiMcpToolset
+import com.itangcent.easyapi.core.settings.module.GeneralSettings
+import com.itangcent.easyapi.core.settings.update
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
 import java.io.File
 import java.nio.file.Files
@@ -201,6 +208,58 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
             val update = id("HEAD~1")
             val undo = id("HEAD")
             val manifest = repo.toPath().resolve(".easyapi/sync/sync-apis.txt")
+            project.replaceService(ExternalChangeSync::class.java, FakeExternalChangeSync(), testRootDisposable)
+            val service = SyncListService(project, manifest)
+            val selected = listOf(update.hash.asString().take(10), undo.hash.asString())
+            val result = service.execute("commits", repository = root.path, commits = selected)
+            assertEquals("preview", result.action)
+            assertEquals("demo.Demo#a()", result.items.single().selector)
+            assertEquals("/workspace", result.items.single().endpoints.single().path)
+            assertEquals("modified", result.scope.workspaceStatus)
+            assertFalse(Files.exists(manifest))
+            settingBinder.update(GeneralSettings::class) { enabledChannels = arrayOf("openapi") }
+            val tools = EasyApiMcpToolset()
+            val preview = JsonParser.parseString(tools.syncList(
+                source = "commits", projectPath = project.basePath, repository = root.path, commits = selected
+            )).asJsonObject
+            assertFalse(preview.toString(), preview.has("error"))
+            val signatures = preview.getAsJsonArray("items").map { it.asJsonObject.get("selector").asString }
+            val yaml = repo.toPath().resolve("docs/iteration.yaml")
+            val exported = JsonParser.parseString(tools.exportEndpoints(
+                projectPath = project.basePath, channel = "openapi", selectors = signatures,
+                options = mapOf("output" to yaml.toString())
+            )).asJsonObject
+            assertFalse(exported.toString(), exported.has("error"))
+            assertEquals(yaml.toString(), exported.get("outputPath").asString)
+            val document = Files.readString(yaml)
+            assertTrue(document.contains("/workspace"))
+            assertFalse(document.contains("/b:"))
+            val range = service.execute("revision_range", repository = root.path,
+                from = first.hash.asString(), to = undo.hash.asString())
+            assertTrue(range.items.isEmpty())
+            git("branch", "before-undo", update.hash.asString())
+            val compared = service.execute("branch", repository = root.path, baseBranch = "before-undo")
+            assertEquals(update.hash.asString(), compared.scope.from)
+            assertEquals(undo.hash.asString(), compared.scope.to)
+            assertEquals("demo.Demo#a()", compared.items.single().selector)
+            assertTrue(service.execute("recent", repository = root.path, count = 2).items.isEmpty())
+            val sincePreview = service.execute("since_commit", repository = root.path, from = update.hash.asString())
+            assertEquals("demo.Demo#a()", sincePreview.items.single().selector)
+            val rejected = runCatching {
+                service.execute("commits", "append", root.path, commits = selected, selectors = listOf("demo.Demo#b()"))
+            }.exceptionOrNull()
+            assertEquals("TARGETS_CHANGED", (rejected as SyncListException).code)
+            assertFalse(Files.exists(manifest))
+            val request = listOf(result.items.single().selector)
+            suspend fun appendSelection() = service.execute(
+                "commits", "append", root.path, commits = selected, selectors = request
+            )
+            assertEquals(request, appendSelection().appendedSelectors)
+            val repeated = appendSelection()
+            assertEquals(0, repeated.summary.added)
+            assertTrue(repeated.items.single().alreadyListed)
+            assertEquals(request, Files.readAllLines(manifest))
+            Files.delete(manifest)
             val append = AppendGitCommitsToSyncListAction()
             val compare = CompareGitRevisionsForSyncListAction()
             var shown = false

@@ -1,4 +1,8 @@
 <idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <projectService serviceInterface="com.itangcent.easyapi.core.ide.sync.GitSyncProvider"
+                        serviceImplementation="com.itangcent.easyapi.core.ide.sync.GitSyncListProvider"/>
+    </extensions>
     <actions>
         <action id="EasyApi.AppendGitCommitsToSyncList"
                 class="com.itangcent.easyapi.core.ide.action.AppendGitCommitsToSyncListAction"
