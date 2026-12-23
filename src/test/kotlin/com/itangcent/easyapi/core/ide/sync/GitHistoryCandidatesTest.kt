@@ -1,6 +1,8 @@
 package com.itangcent.easyapi.core.ide.sync
 
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -13,13 +15,18 @@ import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.augment.PsiAugmentProvider
 import com.intellij.testFramework.PsiTestUtil
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.vcs.log.CommitId
+import com.intellij.vcs.log.VcsLogCommitSelection
+import com.intellij.vcs.log.VcsLogDataKeys
 import com.intellij.vcs.log.impl.HashImpl
 import com.itangcent.easyapi.core.export.path
 import com.itangcent.easyapi.core.ide.action.AppendGitCommitsToSyncListAction
 import com.itangcent.easyapi.core.ide.action.CompareCommitToHeadForSyncListAction
 import com.itangcent.easyapi.core.ide.action.CompareGitRevisionsForSyncListAction
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
+import org.mockito.kotlin.mock
+import org.mockito.kotlin.whenever
 import java.io.File
 import java.nio.file.Files
 
@@ -203,6 +210,18 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
             val manifest = repo.toPath().resolve(".easyapi/sync/sync-apis.txt")
             val append = AppendGitCommitsToSyncListAction()
             val compare = CompareGitRevisionsForSyncListAction()
+            val logSelection = mock<VcsLogCommitSelection>()
+            val data = SimpleDataContext.builder()
+                .add(CommonDataKeys.PROJECT, project)
+                .add(VcsLogDataKeys.VCS_LOG_COMMIT_SELECTION, logSelection)
+                .build()
+            val event = TestActionEvent.createTestEvent(append, data)
+            whenever(logSelection.commits).thenReturn(listOf(update))
+            append.update(event)
+            assertEquals("Preview APIs in This Commit...", event.presentation.text)
+            whenever(logSelection.commits).thenReturn(listOf(update, undo))
+            append.update(event)
+            assertEquals("Preview APIs in Selected Commits...", event.presentation.text)
             var shown = false
             val provider = GeneratedMethodProvider("Demo")
             PsiAugmentProvider.EP_NAME.point.registerExtension(provider, testRootDisposable)
@@ -212,6 +231,7 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
                 project, commits, manifest, indicator, since.label
             ) { choices, _, context ->
                 assertEquals(GitWorkspaceStatus.MODIFIED, context.workspaceStatus)
+                assertTrue(context.warnings.any { it.target.endsWith("Notes.java") && it.reason == SkipReason.UNCHANGED })
                 assertTrue(provider.augmented)
                 val method = choices.single().methods.single()
                 assertEquals("demo.Demo#a()", ControllerApiManifest.format(method.selector!!))
@@ -274,7 +294,9 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
             assertFalse(Files.exists(manifest))
             append.reviewSelection(project, listOf(first), manifest, indicator) { choices, _, context ->
                 assertTrue(context.scope.contains(first.hash.toShortString()))
-                assertTrue(context.warnings.any { it.contains("demo.Removed") && it.contains("missing") })
+                assertTrue(context.warnings.any {
+                    it.target == "demo.Removed#*" && it.reason == SkipReason.NOT_FOUND && it.detail.contains("Class not found")
+                })
                 val methods = choices.single().methods.mapNotNull { it.selector }
                 assertEquals(setOf("a", "b"), methods.map { it.methodName }.toSet())
                 listOf(methods.single { it.methodName == "b" })

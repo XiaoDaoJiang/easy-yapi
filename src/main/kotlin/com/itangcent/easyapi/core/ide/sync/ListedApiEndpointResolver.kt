@@ -14,7 +14,22 @@ import com.itangcent.easyapi.core.logging.console
 import com.itangcent.easyapi.core.psi.type.ResolvedType
 import com.itangcent.easyapi.core.psi.type.areMethodsRelated
 
-internal data class ListedApiResolutionError(val message: String, val selector: ControllerApiSelector? = null)
+internal enum class SkipReason(val label: String, val needsReview: Boolean = true) {
+    NOT_FOUND("Class or method not found"),
+    SIGNATURE_MISMATCH("Multiple matches or different parameters"),
+    UNSUPPORTED("Cannot add to the sync list"),
+    NO_MAPPING("No matching API"),
+    NOT_CONTROLLER("Not a controller", false),
+    UNCHANGED("No class or method changes", false)
+}
+
+internal data class ListedApiResolutionError(
+    val detail: String,
+    val selector: ControllerApiSelector,
+    val reason: SkipReason
+) {
+    val message: String get() = "line ${selector.lineNumber}: $detail"
+}
 
 internal data class ListedApiResolution(
     val endpoints: List<ApiEndpoint>,
@@ -92,6 +107,7 @@ internal class ListedApiEndpointResolver(private val project: Project) {
             .forEach { resolved ->
                 errors += error(
                     resolved.selector,
+                    SkipReason.NO_MAPPING,
                     "method '${resolved.selector.methodName}' does not produce an API endpoint"
                 )
             }
@@ -121,11 +137,11 @@ internal class ListedApiEndpointResolver(private val project: Project) {
             val resolved = read {
                 val psiClass = javaPsiFacade.findClass(className, scope)
                 if (psiClass == null) {
-                    group.forEach { errors += error(it, "class '$className' was not found") }
+                    group.forEach { errors += error(it, SkipReason.NOT_FOUND, "class '$className' was not found") }
                     return@read null
                 }
                 if (!recognizer.isApiClass(psiClass)) {
-                    group.forEach { errors += error(it, "class '$className' is not an API controller") }
+                    group.forEach { errors += error(it, SkipReason.NOT_CONTROLLER, "class '$className' is not an API controller") }
                     return@read null
                 }
                 group.filterIsInstance<ControllerSelector>().firstOrNull()?.let { wildcard ->
@@ -152,18 +168,13 @@ internal class ListedApiEndpointResolver(private val project: Project) {
         val method = if (selector.parameterTypeNames == null) {
             val namedMethods = psiClass.findMethodsByName(selector.methodName, false)
             namedMethods.singleOrNull() ?: run {
-                val message = if (namedMethods.isEmpty()) "was not found" else "is overloaded; specify parameter types"
-                errors += error(selector, "method '${selector.methodName}' $message")
+                errors += methodError(selector, namedMethods.isEmpty(), "is overloaded; specify parameter types")
                 return null
             }
         } else {
             findExactManifestMethod(psiClass, selector.methodName, selector.parameterTypeNames) ?: run {
-                val message = if (psiClass.findMethodsByName(selector.methodName, true).isEmpty()) {
-                    "was not found"
-                } else {
-                    "has no matching parameter signature"
-                }
-                errors += error(selector, "method '${selector.methodName}' $message")
+                val missing = psiClass.findMethodsByName(selector.methodName, true).isEmpty()
+                errors += methodError(selector, missing, "has no matching parameter signature")
                 return null
             }
         }
@@ -171,8 +182,14 @@ internal class ListedApiEndpointResolver(private val project: Project) {
         return ResolvedMethod(selector, method)
     }
 
-    private fun error(selector: ControllerApiSelector, message: String) =
-        ListedApiResolutionError("line ${selector.lineNumber}: $message", selector)
+    private fun methodError(selector: ControllerMethodSelector, missing: Boolean, mismatch: String): ListedApiResolutionError {
+        val method = "method '${selector.methodName}'"
+        return if (missing) error(selector, SkipReason.NOT_FOUND, "$method was not found")
+            else error(selector, SkipReason.SIGNATURE_MISMATCH, "$method $mismatch")
+    }
+
+    private fun error(selector: ControllerApiSelector, reason: SkipReason, message: String) =
+        ListedApiResolutionError(message, selector, reason)
 
     private data class ResolvedController(
         val psiClass: PsiClass,

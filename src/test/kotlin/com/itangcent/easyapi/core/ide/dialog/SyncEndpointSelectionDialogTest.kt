@@ -3,6 +3,8 @@ package com.itangcent.easyapi.core.ide.dialog
 import com.intellij.ui.treeStructure.treetable.TreeTable
 import com.itangcent.easyapi.core.ide.sync.ControllerMethodSelector
 import com.itangcent.easyapi.core.ide.sync.GitWorkspaceStatus
+import com.itangcent.easyapi.core.ide.sync.SkipReason
+import com.itangcent.easyapi.core.ide.sync.SkippedItem
 import com.itangcent.easyapi.core.ide.sync.SyncControllerChoice
 import com.itangcent.easyapi.core.ide.sync.SyncMethodChoice
 import com.itangcent.easyapi.testFramework.ApiFixtures.createEndpoint
@@ -12,30 +14,40 @@ import java.awt.Container
 import javax.swing.JCheckBox
 import javax.swing.JLabel
 import javax.swing.JScrollPane
-import javax.swing.JTextArea
+import javax.swing.JTree
 import javax.swing.JToggleButton
 import javax.swing.SwingUtilities
 
 class SyncEndpointSelectionDialogTest : EasyApiLightCodeInsightFixtureTestCase() {
     fun testGitPreviewShowsScopeAndCanInspectSkippedReasonsWithNoSelectableMethods() {
-        val warnings = listOf("example.Orders#removed(): missing declaration", "package-info.java: no changed Java declaration")
+        val warnings = listOf(
+            SkippedItem(SkipReason.UNCHANGED, "package-info.java", "no changed Java declaration"),
+            SkippedItem(SkipReason.NOT_FOUND, "example.Orders#removed()", "missing declaration"),
+            SkippedItem(SkipReason.NOT_FOUND, "example.Items#removed()", "missing declaration")
+        )
         val context = SyncSelectionContext("a123456 → b234567", warnings, "/work/A&B @ a123456\n/work/<B> @ b234567")
         val dialog = SyncEndpointSelectionDialog(project, SyncEndpointTreeModel(emptyList(), emptyList()), context)
         try {
-            assertEquals("Git History to Sync List", dialog.title)
+            assertEquals("Preview API Changes", dialog.title)
             val components = dialog.previewPanel.descendants()
             val labels = components.filterIsInstance<JLabel>().map { it.text }
             val scopeLabel = components.filterIsInstance<JLabel>().single { it.text == context.scope }
             assertEquals("<html>/work/A&amp;B @ a123456<br>/work/&lt;B&gt; @ b234567</html>", scopeLabel.toolTipText)
-            assertTrue("Endpoints from current workspace" in labels)
+            assertTrue("APIs from current workspace" in labels)
             assertFalse(labels.any { it.orEmpty().contains("Uncommitted changes") })
-            assertTrue("0 of 0 methods selected" in labels)
-            val toggle = components.filterIsInstance<JToggleButton>().single { it.text == "Skipped (2)" }
-            val reasons = components.filterIsInstance<JTextArea>().single { it.text == warnings.joinToString("\n") }
+            assertTrue("0/0 methods selected, 0 controllers" in labels)
+            val toggle = components.filterIsInstance<JToggleButton>().single { it.text == "Skipped (3)" }
+            assertTrue("2 to review" in labels)
+            val reasons = components.filterIsInstance<JTree>().single { it !== dialog.table.tree }
             val details = SwingUtilities.getAncestorOfClass(JScrollPane::class.java, reasons)
             assertFalse(details.isVisible)
             toggle.doClick()
             assertTrue(details.isVisible)
+            assertEquals(2, reasons.rowCount)
+            assertEquals("Class or method not found (2)", reasons.getPathForRow(0).lastPathComponent.toString())
+            assertEquals("No class or method changes (1)", reasons.getPathForRow(1).lastPathComponent.toString())
+            reasons.expandRow(0)
+            assertEquals("example.Orders#removed(): missing declaration", reasons.getPathForRow(1).lastPathComponent.toString())
             assertFalse(dialog.isOKActionEnabled)
             toggle.doClick()
             assertFalse(details.isVisible)
@@ -59,13 +71,28 @@ class SyncEndpointSelectionDialogTest : EasyApiLightCodeInsightFixtureTestCase()
             assertTrue(components.filterIsInstance<JLabel>().any {
                 it.text == "Uncommitted changes detected. Endpoint definitions may differ from HEAD." && it.isVisible
             })
-            assertTrue(components.filterIsInstance<JLabel>().any { it.text == "2 of 2 methods selected (1 hidden)" })
+            assertTrue(components.filterIsInstance<JLabel>().any { it.text == "2/2 methods selected, 1 controller (1 hidden)" })
             assertFalse(components.filterIsInstance<JToggleButton>().any { it.text.orEmpty().startsWith("Skipped") })
             clickCheckbox(dialog.table, 0)
-            assertTrue(components.filterIsInstance<JLabel>().any { it.text == "1 of 2 methods selected (1 hidden)" })
+            assertTrue(components.filterIsInstance<JLabel>().any { it.text == "1/2 methods selected, 1 controller (1 hidden)" })
         } finally {
             dialog.doCancelAction()
         }
+    }
+
+    fun testControllerLabelsStayDistinctWhenFilteringByPackage() {
+        val names = listOf("example.Orders", "staff.Orders", "example.Items")
+        val groups = names.map { name ->
+            val method = ControllerMethodSelector(name, "list", emptyList(), 1)
+            SyncControllerChoice(listOf(SyncMethodChoice(method, listOf(createEndpoint(path = "/list")))), name)
+        }
+        val model = SyncEndpointTreeModel(groups, emptyList())
+        fun labels() = model.controllerPaths().map { it.lastPathComponent.toString() }
+        assertEquals(listOf("example.Orders (1)", "staff.Orders (1)", "Items (1)"), labels())
+        assertEquals("example.Items", model.controllerName(model.controllerPaths().last().lastPathComponent))
+        model.filter("staff.orders")
+        assertEquals(listOf("staff.Orders (1)"), labels())
+        assertEquals(3, model.selectedSelectors().size)
     }
 
     private fun Component.descendants(): List<Component> =

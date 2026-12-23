@@ -81,7 +81,7 @@ class SyncListedApisAction : AnAction(), IdeaLog {
         Path.of(basePath, MANIFEST_DIRECTORY, MANIFEST_SUBDIRECTORY, MANIFEST_FILE)
 
     private companion object {
-        const val TITLE = "Sync Listed APIs"
+        const val TITLE = "Export Sync List"
         const val MANIFEST_DIRECTORY = ".easyapi"
         const val MANIFEST_SUBDIRECTORY = "sync"
         const val MANIFEST_FILE = "sync-apis.txt"

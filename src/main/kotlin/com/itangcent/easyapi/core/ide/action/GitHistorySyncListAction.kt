@@ -74,6 +74,13 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
     override fun update(e: AnActionEvent) {
         e.presentation.isEnabledAndVisible = when (mode) {
             Mode.BRANCH, Mode.RECENT -> e.project?.let { gitRoots(it).isNotEmpty() } == true
+            Mode.COMMITS -> {
+                val commits = selection(e)
+                e.presentation.text = if (commits.size == 1) "Preview APIs in This Commit..." else "Preview APIs in Selected Commits..."
+                e.presentation.description = if (commits.size == 1) "Review API changes made in this commit"
+                    else "Review changes from each selected commit, even if undone later"
+                commits.isNotEmpty()
+            }
             else -> selection(e).isNotEmpty()
         }
     }
@@ -139,7 +146,7 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
             mode == Mode.RECENT -> {
                 val input = swing {
                     if (project.isDisposed) return@swing null
-                    Messages.showInputDialog(project, "Number of first-parent commits ending at HEAD:",
+                    Messages.showInputDialog(project, "How many recent commits?",
                         TITLE, Messages.getQuestionIcon(), "1", object : InputValidator {
                             override fun checkInput(inputString: String) = (inputString.trim().toIntOrNull() ?: 0) > 0
                             override fun canClose(inputString: String) = checkInput(inputString)
@@ -152,7 +159,7 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
                 check(branches.isNotEmpty()) { "No local or remote-tracking branches available." }
                 val branch = swing {
                     if (project.isDisposed) return@swing null
-                    choose("Base branch (compare from the common ancestor to HEAD):",
+                    choose("Choose a base branch to compare with your current branch",
                         branches.mapValues { (name, ref) -> GitHeadRange.Branch(ref, name) })
                 } ?: return null
                 branch
@@ -268,6 +275,6 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
             FileDocumentManager.getInstance().unsavedDocuments.associateWith { it.modificationStamp }
 
     private companion object {
-        const val TITLE = "Git History to Sync List"
+        const val TITLE = "Preview API Changes"
     }
 }

@@ -2,6 +2,7 @@ package com.itangcent.easyapi.core.ide.action
 
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.Separator
 import com.itangcent.easyapi.testFramework.EasyApiLightCodeInsightFixtureTestCase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -16,6 +17,11 @@ class SyncApiActionGroupTest : EasyApiLightCodeInsightFixtureTestCase() {
         val group = actionManager.getAction(SYNC_API_GROUP_ID) as? ActionGroup
         assertNotNull("Sync APIs group should be registered", group)
         assertTrue("Sync APIs group should be a popup", group!!.isPopup)
+        assertEquals(
+            listOf("Export Local Changes...", "Add to Sync List", "From Selected Code...", "From Local Changes",
+                "From Branch Changes...", "From Recent Commits...", "", "Export Sync List..."),
+            group.getChildren(null).map { if (it is Separator) it.text.orEmpty() else it.templatePresentation.text }
+        )
 
         assertEquals(
             "Sync APIs actions should keep their declared order",

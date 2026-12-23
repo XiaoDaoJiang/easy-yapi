@@ -16,6 +16,7 @@ import com.itangcent.easyapi.core.ide.sync.ControllerApiSelector
 import com.itangcent.easyapi.core.ide.sync.ControllerMethodSelector
 import com.itangcent.easyapi.core.ide.sync.ControllerSelector
 import com.itangcent.easyapi.core.ide.sync.GitWorkspaceStatus
+import com.itangcent.easyapi.core.ide.sync.SkippedItem
 import com.itangcent.easyapi.core.ide.sync.SyncControllerChoice
 import com.itangcent.easyapi.core.ide.sync.SyncMethodChoice
 import java.awt.BorderLayout
@@ -29,7 +30,6 @@ import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTable
-import javax.swing.JTextArea
 import javax.swing.JToggleButton
 import javax.swing.JTree
 import javax.swing.SwingConstants
@@ -43,7 +43,7 @@ import javax.swing.tree.TreePath
 /** Git source of the preview, including full repository and revision details for the scope tooltip. */
 internal data class SyncSelectionContext(
     val scope: String,
-    val warnings: List<String>,
+    val warnings: List<SkippedItem>,
     val scopeDetails: String = scope,
     val workspaceStatus: GitWorkspaceStatus = GitWorkspaceStatus.CLEAN
 )
@@ -67,7 +67,7 @@ internal class SyncEndpointSelectionDialog(
     private val context: SyncSelectionContext? = null
 ) : DialogWrapper(project) {
     internal val search = SearchTextField(false).apply {
-        textEditor.emptyText.text = "Search controller, method, name, HTTP method, or path"
+        textEditor.emptyText.text = "Search APIs..."
     }
     private val count = JLabel()
     private val selectAll = JButton("Select All Methods")
@@ -79,6 +79,10 @@ internal class SyncEndpointSelectionDialog(
             val row = rowAtPoint(event.point)
             val column = columnAtPoint(event.point)
             if (row < 0 || column < 0) return null
+            if (convertColumnIndexToModel(column) == DECLARATION) {
+                val node = tree.getPathForRow(row)?.lastPathComponent
+                selection.controllerName(node)?.let { return it }
+            }
             return (getValueAt(row, column) as? String)?.takeIf(String::isNotBlank)
         }
     }.apply {
@@ -99,7 +103,7 @@ internal class SyncEndpointSelectionDialog(
                     toolTipText = context.scopeDetails.lineSequence()
                         .joinToString("<br>", "<html>", "</html>") { StringUtil.escapeXmlEntities(it) }
                 }, BorderLayout.CENTER)
-                add(JLabel("Endpoints from current workspace"), BorderLayout.EAST)
+                add(JLabel("APIs from current workspace"), BorderLayout.EAST)
                 val notice = when (context.workspaceStatus) {
                     GitWorkspaceStatus.CLEAN -> null
                     GitWorkspaceStatus.MODIFIED -> "Uncommitted changes detected. Endpoint definitions may differ from HEAD."
@@ -124,7 +128,7 @@ internal class SyncEndpointSelectionDialog(
     }
 
     init {
-        title = if (context == null) "Add Selected APIs to Sync List" else "Git History to Sync List"
+        title = if (context == null) "Add Selected APIs to Sync List" else "Preview API Changes"
         setOKButtonText("Add to Sync List")
         init()
         selection.selectionChanged = ::refreshSelection
@@ -142,19 +146,29 @@ internal class SyncEndpointSelectionDialog(
 
     override fun getPreferredFocusedComponent(): JComponent = search.textEditor
 
-    private fun skippedPanel(warnings: List<String>): JPanel = JPanel(BorderLayout(0, 4)).apply {
-        val reasons = JTextArea(warnings.joinToString("\n"), warnings.size.coerceAtMost(4), 60).apply {
-            isEditable = false
-            lineWrap = true
-            wrapStyleWord = true
-            caretPosition = 0
+    private fun skippedPanel(warnings: List<SkippedItem>): JPanel = JPanel(BorderLayout(0, 4)).apply {
+        val root = DefaultMutableTreeNode()
+        val groups = warnings.groupBy { it.reason }.toSortedMap()
+        for ((reason, items) in groups) {
+            val group = DefaultMutableTreeNode("${reason.label} (${items.size})")
+            for (item in items) group.add(DefaultMutableTreeNode("${item.target}: ${item.detail}"))
+            root.add(group)
+        }
+        val reasons = JTree(root).apply {
+            isRootVisible = false
+            showsRootHandles = true
+            visibleRowCount = 5
         }
         val details = JScrollPane(reasons).apply { isVisible = false }
         val toggle = JToggleButton("Skipped (${warnings.size})", UIManager.getIcon("Tree.collapsedIcon")).apply {
             selectedIcon = UIManager.getIcon("Tree.expandedIcon")
             addItemListener { details.isVisible = isSelected }
         }
-        add(JPanel(FlowLayout(FlowLayout.LEADING, 0, 0)).apply { add(toggle) }, BorderLayout.NORTH)
+        add(JPanel(FlowLayout(FlowLayout.LEADING, 6, 0)).apply {
+            add(toggle)
+            val review = warnings.count { it.reason.needsReview }
+            if (review > 0) add(JLabel("$review to review", AllIcons.General.Warning, SwingConstants.LEADING))
+        }, BorderLayout.NORTH)
         add(details, BorderLayout.CENTER)
     }
 
@@ -188,7 +202,8 @@ internal class SyncEndpointSelectionDialog(
         okAction.isEnabled = selection.hasSelection
         val hidden = selection.hiddenSelectionCount
         val summary = if (context == null) "${selection.selectedCount} selected"
-            else "${selection.selectedCount} of ${selection.methodCount} methods selected"
+            else "${selection.selectedCount}/${selection.methodCount} methods selected, ${selection.controllerCount} " +
+                if (selection.controllerCount == 1) "controller" else "controllers"
         count.text = if (hidden > 0) "$summary ($hidden hidden)" else summary
         selectAll.text = if (activeQuery.isNotEmpty()) "Select Matches" else "Select All Methods"
         deselectAll.text = if (activeQuery.isNotEmpty()) "Deselect Matches" else "Deselect All"
@@ -215,16 +230,19 @@ internal class SyncEndpointTreeModel(
         label: String,
         val selectors: List<ControllerMethodSelector> = emptyList(),
         val routes: List<ApiEndpoint> = emptyList(),
-        val coverage: String? = null
+        val coverage: String? = null,
+        val controllerName: String? = null
     ) : DefaultMutableTreeNode(label)
 
-    private val columns = listOf("", "Controller / method", "Method", "Path", "Name / sync list")
+    private val columns = listOf("", "Controller / method", "HTTP", "Path", "Name / sync list")
+    private val nameCounts = choices.groupingBy { it.className.substringAfterLast('.') }.eachCount()
     private val availableMethods = choices.flatMap { choice -> choice.methods.mapNotNull { it.selector } }.distinct()
     private val selectedMethods = availableMethods.toMutableSet()
     private val existingByController = existing.groupBy { it.className }
     private var visibleMethods = emptyList<ControllerMethodSelector>()
 
     var selectionChanged: () -> Unit = {}
+    val controllerCount: Int get() = choices.size
     val methodCount: Int get() = availableMethods.size
     val selectedCount: Int get() = selectedMethods.size
     val hasSelection: Boolean get() = selectedMethods.isNotEmpty()
@@ -236,6 +254,8 @@ internal class SyncEndpointTreeModel(
     }
 
     fun selectedSelectors(): List<ControllerMethodSelector> = availableMethods.filter(selectedMethods::contains)
+
+    fun controllerName(node: Any?): String? = (node as? Node)?.controllerName
 
     fun controllerPaths(): List<TreePath> = (0 until getChildCount(root)).map {
         TreePath(arrayOf(root, getChild(root, it)))
@@ -253,7 +273,9 @@ internal class SyncEndpointTreeModel(
             val coverage = if (existingByController[choice.className].orEmpty().any { it is ControllerSelector }) {
                 "Already covered by entire controller"
             } else null
-            val controller = Node("${choice.className} (${matches.size})", selectors, coverage = coverage)
+            val shortName = choice.className.substringAfterLast('.')
+            val name = if (nameCounts[shortName] == 1) shortName else choice.className
+            val controller = Node("$name (${matches.size})", selectors, coverage = coverage, controllerName = choice.className)
             for (method in matches) controller.add(methodNode(method))
             rootNode.add(controller)
             newVisible.addAll(selectors)
