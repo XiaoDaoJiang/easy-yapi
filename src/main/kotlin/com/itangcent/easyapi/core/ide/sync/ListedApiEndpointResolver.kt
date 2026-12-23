@@ -52,13 +52,13 @@ internal class ListedApiEndpointResolver(private val project: Project) {
         indicator: ProgressIndicator? = null
     ): ListedApiResolution {
         val errors = mutableListOf<ListedApiResolutionError>()
-        val resolvedControllers = resolveControllers(selectors, errors)
+        val resolvedControllers = resolveControllers(selectors, errors, indicator)
         if (resolvedControllers.isEmpty()) {
             console.info("Listed API resolution: controllers=0, skipped=${errors.size}")
             return ListedApiResolution(emptyList(), errors)
         }
 
-        indicator?.text = "Scanning listed API classes..."
+        indicator?.text = "Loading ${resolvedControllers.size} controllers..."
         val classes = resolvedControllers.map { it.psiClass }
         val scanned = ApiScanner.getInstance(project).scanClasses(classes, indicator).toList()
         val controllersByClass = resolvedControllers.associateBy { it.psiClass }
@@ -105,16 +105,20 @@ internal class ListedApiEndpointResolver(private val project: Project) {
 
     private suspend fun resolveControllers(
         selectors: List<ControllerApiSelector>,
-        errors: MutableList<ListedApiResolutionError>
+        errors: MutableList<ListedApiResolutionError>,
+        indicator: ProgressIndicator?
     ): List<ResolvedController> {
         val javaPsiFacade = JavaPsiFacade.getInstance(project)
         val scope = GlobalSearchScope.projectScope(project)
         val recognizer = CompositeApiClassRecognizer.getInstance(project)
         val resolvedControllers = mutableListOf<ResolvedController>()
 
-        for (group in selectors.groupBy { it.className }.values) {
+        val groups = selectors.groupBy { it.className }.values
+        for ((index, group) in groups.withIndex()) {
+            indicator?.checkCanceled()
+            val className = group.first().className
+            indicator?.text = "Checking class ${index + 1}/${groups.size} · $className"
             val resolved = read {
-                val className = group.first().className
                 val psiClass = javaPsiFacade.findClass(className, scope)
                 if (psiClass == null) {
                     group.forEach { errors += error(it, "class '$className' was not found") }

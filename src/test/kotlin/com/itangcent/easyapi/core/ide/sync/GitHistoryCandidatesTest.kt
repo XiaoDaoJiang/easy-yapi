@@ -5,6 +5,8 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.EmptyProgressIndicator
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.progress.ProgressIndicator
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsDirectoryMapping
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -156,11 +158,17 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
         file.writeText(base)
         val removed = repo.resolve("demo/Removed.java")
         removed.writeText("package demo; public class Removed {}")
-        git("add", "demo/Demo.java", "demo/Removed.java")
+        val notes = repo.resolve("Notes.java").apply { writeText("// no declarations") }
+        val text = repo.resolve("notes.txt").apply { writeText("non-Java change") }
+        git("add", "demo/Demo.java", "demo/Removed.java", "Notes.java", "notes.txt")
         git("commit", "-m", "root")
         file.writeText(base.replace("a() { return 1", "a() { return 2"))
+        notes.writeText("// updated notes")
+        text.writeText("different text")
         git("commit", "-am", "change")
         file.writeText(base)
+        notes.writeText("// no declarations")
+        text.writeText("non-Java change")
         git("commit", "-am", "undo")
         file.writeText(base.replace("/a", "/workspace").replace("b() { return 1", "b() { return 3"))
         check(removed.delete())
@@ -176,7 +184,19 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
             assertTrue(registered.containsAll(listOf("EasyApi.AppendGitCommitsToSyncList",
                 "EasyApi.CompareGitRevisionsForSyncList", "EasyApi.CompareCommitToHeadForSyncList")))
             fun id(ref: String) = CommitId(HashImpl.build(git("rev-parse", ref)), root)
-            val indicator = EmptyProgressIndicator()
+            val messages = mutableListOf<String>()
+            val fractions = mutableListOf<Double>()
+            val indicator = object : ProgressIndicator by EmptyProgressIndicator() {
+                @Synchronized
+                override fun setText(text: String?) {
+                    if (text != null) messages += text
+                }
+
+                @Synchronized
+                override fun setFraction(fraction: Double) {
+                    fractions += fraction
+                }
+            }
             val first = id("HEAD~2")
             val update = id("HEAD~1")
             val undo = id("HEAD")
@@ -200,8 +220,19 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
                 null
             }
             assertTrue("Generated methods should not prevent the selected-to-HEAD preview", shown)
+            val files = messages.filter { it.startsWith("Java file") }
+            assertEquals(listOf("Java file 1/2", "Java file 2/2"), files.map { it.substringBefore(" · ") })
+            assertEquals(setOf("Demo.java", "Notes.java"), files.map { it.substringAfter(" · ") }.toSet())
+            assertTrue(messages.any { "Matching class 1/1" in it && "Demo" in it })
+            assertTrue(messages.any { "Scanning APIs" in it })
+            assertTrue(messages.last().contains("Preview ready"))
+            assertEquals(1.0, fractions.last(), 0.0)
+            assertTrue(fractions.any { it > 0.0 && it < 1.0 })
+            assertTrue(fractions.zipWithNext().all { (a, b) -> a <= b })
             assertFalse(Files.exists(manifest))
             shown = false
+            messages.clear()
+            fractions.clear()
             append.reviewSelection(project, listOf(update, undo), manifest, indicator) { choices, _, context ->
                 assertTrue(context.scope.contains("2"))
                 assertEquals("${root.path} @ ${update.hash.asString()}\n${root.path} @ ${undo.hash.asString()}", context.scopeDetails)
@@ -212,8 +243,13 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
                 null
             }
             assertTrue("Cancelling should close the populated preview", shown)
+            assertTrue(messages.any { "Commit 1/2" in it && "Demo.java" in it })
+            assertTrue(messages.any { "Commit 2/2" in it && "Demo.java" in it })
+            assertTrue(fractions.zipWithNext().all { (a, b) -> a <= b })
             assertFalse(Files.exists(manifest))
             shown = false
+            messages.clear()
+            fractions.clear()
             compare.reviewSelection(project, listOf(first, undo), manifest, indicator) { choices, _, context ->
                 assertTrue(context.scope.contains("${first.hash.toShortString()} → ${undo.hash.toShortString()}"))
                 assertEquals("${root.path} @ ${first.hash.asString()} → ${root.path} @ ${undo.hash.asString()}", context.scopeDetails)
@@ -222,6 +258,19 @@ class GitHistoryCandidatesTest : EasyApiLightCodeInsightFixtureTestCase() {
                 emptyList()
             }
             assertTrue("An empty revision diff should still open the preview", shown)
+            assertFalse(messages.any { "Java file" in it })
+            assertEquals(1.0, fractions.last(), 0.0)
+            val cancelDuringDiff = object : ProgressIndicator by EmptyProgressIndicator() {
+                override fun setText(text: String?) {
+                    if (text?.startsWith("Java file 2/2") == true) cancel()
+                }
+            }
+            val cancelled = runCatching {
+                compare.reviewSelection(project, commits, manifest, cancelDuringDiff) { _, _, _ ->
+                    error("A cancelled comparison must not open the preview")
+                }
+            }
+            assertTrue(cancelled.exceptionOrNull() is ProcessCanceledException)
             assertFalse(Files.exists(manifest))
             append.reviewSelection(project, listOf(first), manifest, indicator) { choices, _, context ->
                 assertTrue(context.scope.contains(first.hash.toShortString()))

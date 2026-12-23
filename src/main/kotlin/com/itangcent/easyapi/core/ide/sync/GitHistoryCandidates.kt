@@ -20,43 +20,78 @@ import git4idea.commands.GitLineHandler
 
 internal data class GitHistoryPreview(val choices: List<SyncControllerChoice>, val warnings: List<String>)
 
+private const val HISTORY_END = 0.50
+private const val MATCHING_END = 0.70
+private const val SCANNING_END = 0.95
+
+/** ApiScanner reports a separate 0..1 fraction and may start classes out of order. */
+private class GitScanProgress(private val parent: ProgressIndicator) : ProgressIndicator by parent {
+    private var highest = 0.0
+
+    @Synchronized
+    override fun setFraction(fraction: Double) {
+        if (fraction <= highest) return
+        highest = fraction
+        parent.fraction = MATCHING_END + fraction * (SCANNING_END - MATCHING_END)
+    }
+
+    override fun setText(text: String?) {
+        parent.text = "Scanning APIs · ${text.orEmpty()}"
+    }
+}
+
 internal class GitHistoryCandidates(private val project: Project) {
     /** @requires Background context */
     suspend fun resolve(commits: List<CommitId>, compare: Boolean, indicator: ProgressIndicator): GitHistoryPreview {
         val (symbols, skipped) = history(commits, compare, indicator)
         val warnings = skipped.toMutableSet()
         val current = mutableSetOf<ControllerApiSelector>()
-        for ((root, historical) in symbols) {
+        val groups = symbols.groupBy({ (root, selector) -> root to selector.className }, { it.second })
+        val rootPaths = read { commits.map { it.root }.distinct().associateWith { it.path } }
+        for ((index, entry) in groups.entries.withIndex()) {
             indicator.checkCanceled()
-            val selector = read {
-                val classes = JavaPsiFacade.getInstance(project).findClasses(historical.className, GlobalSearchScope.projectScope(project))
-                val owner = classes.singleOrNull()
-                when {
-                    owner == null -> null
-                    ProjectLevelVcsManager.getInstance(project).getVcsRootFor(owner.containingFile.virtualFile) != root -> null
-                    historical is ControllerSelector -> historical
-                    historical is ControllerMethodSelector -> owner.findMethodsByName(historical.methodName, false)
-                        .singleOrNull { it.erasedParameters() == historical.parameterTypeNames }
-                        ?.let { method -> historical.copy(parameterTypeNames = method.parameterList.parameters.map { it.type.canonicalText }) }
-                    else -> null
+            val (root, className) = entry.key
+            indicator.text = "Matching class ${index + 1}/${groups.size} · $className"
+            val matches = read {
+                val owner = JavaPsiFacade.getInstance(project).findClasses(className, GlobalSearchScope.projectScope(project))
+                    .singleOrNull()?.takeIf {
+                        ProjectLevelVcsManager.getInstance(project).getVcsRootFor(it.containingFile.virtualFile) == root
+                    }
+                entry.value.associateWith { historical ->
+                    indicator.checkCanceled()
+                    when {
+                        owner == null -> null
+                        historical is ControllerSelector -> historical
+                        historical is ControllerMethodSelector -> owner.findMethodsByName(historical.methodName, false)
+                            .singleOrNull { it.erasedParameters() == historical.parameterTypeNames }
+                            ?.let { method -> historical.copy(parameterTypeNames = method.parameterList.parameters.map { it.type.canonicalText }) }
+                        else -> null
+                    }
                 }
             }
-            val label = ControllerApiManifest.format(historical)
-            if (selector == null) {
-                warnings += "$label: missing or ambiguous workspace declaration in ${root.path}"
-                continue
+            for ((historical, selector) in matches) {
+                if (selector == null) {
+                    val label = ControllerApiManifest.format(historical)
+                    warnings += "$label: missing or ambiguous workspace declaration in ${rootPaths.getValue(root)}"
+                    continue
+                }
+                val line = ControllerApiManifest.format(selector)
+                if (ControllerApiManifest.parse(line).errors.isNotEmpty()) {
+                    warnings += "$line: unsupported sync list signature"
+                    continue
+                }
+                current += selector
             }
-            val line = ControllerApiManifest.format(selector)
-            if (ControllerApiManifest.parse(line).errors.isNotEmpty()) {
-                warnings += "$line: unsupported sync list signature"
-                continue
-            }
-            current += selector
+            indicator.fraction = HISTORY_END + (MATCHING_END - HISTORY_END) * (index + 1) / groups.size
         }
         val selectors = current.groupBy { it.className }.values.flatMap { group ->
             group.filterIsInstance<ControllerSelector>().firstOrNull()?.let(::listOf) ?: group
         }
-        val resolution = ListedApiEndpointResolver(project).resolve(selectors, indicator)
+        indicator.checkCanceled()
+        indicator.fraction = MATCHING_END
+        val resolution = ListedApiEndpointResolver(project).resolve(selectors, GitScanProgress(indicator))
+        indicator.text = "Preparing preview · ${resolution.endpoints.size} endpoints"
+        indicator.fraction = SCANNING_END
         val errors = resolution.errors.associateBy { it.selector }
         for (unmatched in selectors - resolution.matchedSelectors) {
             val reason = errors[unmatched]?.message ?: "no matching current API endpoint"
@@ -73,18 +108,37 @@ internal class GitHistoryCandidates(private val project: Project) {
         val warnings = linkedSetOf<String>()
         val symbols = linkedSetOf<Pair<VirtualFile, ControllerApiSelector>>()
         val parser = GitHistorySymbols(project)
+        indicator.checkCanceled()
+        indicator.text = "Reading Git changes..."
+        indicator.isIndeterminate = false
+        indicator.fraction = 0.0
+        val total = if (compare) 1 else commits.distinct().size
+        var completed = 0
         suspend fun collect(root: VirtualFile, changes: Collection<Change>) {
-            for (change in changes) {
+            val files = changes.mapNotNull { change ->
                 indicator.checkCanceled()
                 val before = change.beforeRevision?.takeIf { it.file.name.endsWith(".java") }
                 val after = change.afterRevision?.takeIf { it.file.name.endsWith(".java") }
-                if (before == null && after == null) continue
-                val beforeText = before?.normalizedContent()
-                val afterText = after?.normalizedContent()
-                val selected = read { parser.changed(before?.file?.name, beforeText, after?.file?.name, afterText, indicator) }
-                if (selected.isEmpty()) warnings += "${(after ?: before)!!.file.path}: no changed Java declaration"
-                selected.forEach { symbols += root to it }
+                if (before == null && after == null) null else before to after
             }
+            val prefix = if (total > 1) "Commit ${completed + 1}/$total · " else ""
+            for ((index, revisions) in files.withIndex()) {
+                indicator.checkCanceled()
+                val (before, after) = revisions
+                val file = checkNotNull(after ?: before).file
+                indicator.text = "${prefix}Java file ${index + 1}/${files.size} · ${file.name}"
+                indicator.checkCanceled()
+                val beforeText = before?.normalizedContent()
+                indicator.checkCanceled()
+                val afterText = after?.normalizedContent()
+                indicator.checkCanceled()
+                val selected = read { parser.changed(before?.file?.name, beforeText, after?.file?.name, afterText, indicator) }
+                if (selected.isEmpty()) warnings += "${file.path}: no changed Java declaration"
+                selected.forEach { symbols += root to it }
+                indicator.fraction = HISTORY_END * (completed + (index + 1.0) / files.size) / total
+            }
+            completed++
+            if (files.isEmpty()) indicator.fraction = HISTORY_END * completed / total
         }
 
         if (compare) {
@@ -94,12 +148,14 @@ internal class GitHistoryCandidates(private val project: Project) {
         } else {
             val provider = GitLogProvider(project)
             for ((root, group) in commits.groupBy { it.root }) {
+                indicator.checkCanceled()
                 val hashes = group.map { it.hash.asString() }.distinct()
                 val details = mutableMapOf<String, VcsFullCommitDetails>()
                 provider.readFullDetails(root, hashes) { details[it.id.asString()] = it }
-                check(details.keys == hashes.toSet()) { "Incomplete Git history for ${root.path}" }
+                if (details.keys != hashes.toSet()) error("Incomplete Git history for ${read { root.path }}")
                 for (hash in hashes) {
                     indicator.checkCanceled()
+                    indicator.text = "Reading commit ${completed + 1}/$total · ${hash.take(8)}"
                     val commit = details.getValue(hash)
                     // An explicit two-tree diff also surfaces a missing parent as a Git error.
                     val changes = commit.parents.firstOrNull()?.let { parent ->

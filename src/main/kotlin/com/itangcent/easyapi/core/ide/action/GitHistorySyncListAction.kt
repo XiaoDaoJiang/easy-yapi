@@ -103,6 +103,7 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
         object : Task.Backgroundable(project, TITLE, true) {
             override fun run(indicator: ProgressIndicator) = runBlocking {
                 indicator.checkCanceled()
+                indicator.text = "Resolving Git revisions..."
                 val scope = resolve() ?: return@runBlocking
                 indicator.checkCanceled()
                 val result = reviewSelection(project, scope.commits, path, indicator, scope.label) { choices, existing, context ->
@@ -197,6 +198,7 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
             commits.joinToString(if (compare) " → " else "\n") { "${it.root.path} @ ${it.hash.asString()}" }
         }
         project.console.info("Git sync list selection: $scopeDetails")
+        indicator.text = "Waiting for project indexes..."
         if (!DumbModeHelper.waitForSmartModeOrNotify(project)) return null
         val stamp = swing {
             PsiDocumentManager.getInstance(project).commitAllDocuments()
@@ -213,6 +215,7 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
         checkWorkspace()
         val existing = readSyncListForPreview(project, path, TITLE) ?: return null
         val preview = GitHistoryCandidates(project).resolve(commits, compare, indicator)
+        indicator.text = "Checking workspace and sync list..."
         val aliases = read { existingMethodAliases(project, preview.choices) }
         val covered = existing.map { it.withMethodAlias(aliases) }
         val status = workspaceStatus(project, commits.map { it.root }.toSet(), indicator)
@@ -225,6 +228,8 @@ abstract class GitHistorySyncListAction(private val mode: Mode) : AnAction() {
         val selection = swing {
             if (project.isDisposed) return@swing null
             checkWorkspace()
+            indicator.text = "Preview ready · ${preview.choices.sumOf { it.methods.size }} methods"
+            indicator.fraction = 1.0
             choose(preview.choices, covered, SyncSelectionContext(scope, preview.warnings, scopeDetails, status))
         }
         if (selection.isNullOrEmpty()) return null

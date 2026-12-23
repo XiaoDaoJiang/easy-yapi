@@ -98,6 +98,8 @@ Recommended workflow: use **EasyYapi → Sync APIs → Append Local Changes to S
 
 ## Append APIs from Git History
 
+Track the comparison in IDEA's background tasks. The progress text shows the current Java file and its position in the diff, then the workspace class and API scan. For multiple selected commits, the file count restarts for each commit. Cancel the task to stop before the preview opens.
+
 The Git range determines which methods appear. The current workspace supplies the endpoint definitions. A warning above the search box indicates uncommitted changes in a selected repository, including staged changes, untracked files and unsaved edits. Review the routes before adding methods. The warning does not change the comparison range.
 
 For a net comparison to the current **HEAD**, choose the shortcut that matches your workflow:
